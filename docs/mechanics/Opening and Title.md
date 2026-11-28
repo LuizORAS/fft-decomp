@@ -39,7 +39,10 @@ game loop and once for the ending.
 | Ending | FFTEND.STR, then the credits script over the ending's pictures ([[Event Scripts]]) | [[open_system_run_ending_cutscene]], [[open_movie_update_fftend_controller]] |
 
 The Music Test, a list of the 96 tracks with the composers' comments, is still
-in the code but nothing in this release opens it (see the quirks).
+in the code but nothing in this release opens it (see the quirks). The
+Developer's Cut opens it for the name "Music" on the name entry of a new game:
+Circle plays the selected track, Select shows its comment, and Cross stops the
+track, then returns to the title menu.
 
 ### Controllers
 
@@ -116,14 +119,16 @@ pushes the next one, replaces itself (index - 1, then a push) or pops.
 | Ramza's starting party | [[open_title_init_new_game_party]], which calls [[main_party_init_new_game]] |
 | The birthday's calendar | `g_open_birthday_month_lengths` and [[open_birthday_handle_menu_input]] |
 | The soft reset | [[open_input_update_buttons_and_check_game_reset]] (L1 + R1 + Select + Start) |
-| Opening the Music Test | Step 5 of [[open_title_step_new_game_start]], which nothing sets today |
+| Opening the Music Test | Step 5 of [[open_title_step_new_game_start]], which nothing in the original sets; the Developer's Cut sets it for the name "Music" |
 | A movie's sector or length | The `open_movie_push_*` callers, through the `DISC_SECTOR_*` and `DISC_SECTOR_COUNT_*` names `make config-fmt` writes from `target/disc.yaml`, so the reads follow a moved file |
 
 ## Quirks and debts
 
 - Nothing sets step 5 of the New Game controller, so the Music Test cannot be
   opened; community sources say the Japanese release opened it for a special
-  name. Its titles and comments were left untranslated.
+  name. Its titles and comments were left untranslated: the list shows only
+  the track numbers, and the comments read in Japanese. The Developer's Cut
+  opens it for the name "Music" (`QUIRKS.md`).
 - A movie whose decoder falls behind restarts its read without the mode bit of
   the XA audio ([[open_movie_start_cd_stream_read]], `QUIRKS.md`). The
   Developer's Cut keeps the bit.

@@ -85,7 +85,7 @@ functions:
   - {addr: 0x8006aef8, size: 428, name: open_menu_push_sound_type_controller, hash: 4cba2d76c26467a9}
   - {addr: 0x8006b0a4, size: 692, name: open_menu_handle_sound_type_input, hash: 0e5b70f17f26fa47}
   - {addr: 0x8006b358, size: 200, name: open_prologue_start, hash: 7f1ea25f2f2e4ddc}
-  - {addr: 0x8006b420, size: 540, name: open_title_step_new_game_start, hash: 88dab4035996c1ea}
+  - {addr: 0x8006b420, size: 540, name: open_title_step_new_game_start, hash: 88dab4035996c1ea, change: [IMPROVEMENTS], dc_hash: e2efd6068e8f141d}
   - {addr: 0x8006b63c, size: 852, name: open_birthday_push_date_controller, hash: 0e45678d3fb3cbd5}
   - {addr: 0x8006b990, size: 484, name: open_birthday_build_menu_text, hash: acb5e3a1a8e68d6e}
   - {addr: 0x8006bb74, size: 296, name: open_birthday_restore_date_menu, hash: 620158889f7f74a3}

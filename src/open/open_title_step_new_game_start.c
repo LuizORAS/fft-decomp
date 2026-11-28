@@ -10,8 +10,9 @@
  * frame into the frame image and the other buffer, runs the WORLD name entry screen over it, stores the
  * 16-byte name in party slot 0 and replaces itself with the birthday date controller.
  *
- * Step 5 unloads the music and opens the Music Test, but nothing sets step 5 (QUIRKS.md). Community sources
- * say the Japanese release reached it by naming Ramza "BGM kikitai" ("I want to hear the BGM") in kana. */
+ * Step 5 unloads the music and opens the Music Test, but nothing in the original sets step 5 (QUIRKS.md); the
+ * Developer's Cut sets it for the name "Music". Community sources say the Japanese release reached it by naming
+ * Ramza "BGM kikitai" ("I want to hear the BGM") in kana. */
 void open_title_step_new_game_start(open_controller_record_t* record) {
     open_title_new_game_state_t* state = &record->new_game;
     RECT rect;
@@ -65,6 +66,15 @@ void open_title_step_new_game_start(open_controller_record_t* record) {
         name = world_name_run_entry_screen(text_find_entry(TEXT_ID_UNIT_NAME_SPECIAL_BASE), g_open_file_destination);
         party = main_party_get_unit(0);
         memcpy(party->name, name, sizeof(party->name));
+#ifdef IMPROVEMENTS
+        /* The Developer's Cut opens the Music Test for the name "Music", fading out into step 5 (QUIRKS.md). */
+        if (name[0] == 0x16 && name[1] == 0x38 && name[2] == 0x36 && name[3] == 0x2c && name[4] == 0x26
+            && name[5] == TEXT_END_WAIT_FOR_CONFIRM) {
+            open_gfx_start_overlay_fade_in(0x20);
+            state->step = 5;
+            return;
+        }
+#endif
         g_open_current_controller_index -= 1;
         open_birthday_push_date_controller();
         return;
