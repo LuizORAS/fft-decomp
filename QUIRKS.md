@@ -1285,6 +1285,9 @@ translation unit. Share their types and constants through headers.
 - `g_wldcore_treasure_sound_novel_ids` is 0 for every treasure but 31
   (Germonik Scriptures, novel 5), so `wldcore_menu_step_treasure_detail_level`
   opens no reader for the four book treasures 17-20.
+  Fixed under `IMPROVEMENTS`: the edition gives treasures 17-20 novels 1-4
+  (`target/edits.yaml`), the four Japanese novels on the disc, whose text stays
+  untranslated; the books' descriptions still do not say that Triangle reads them.
 - World-map script opcodes 0x10 and 0x11 pass on a date on or after and on or
   before their operand (`wldcore_script_check_date_on_or_after`,
   `_on_or_before`); scenario condition types 16 and 17 are the reverse

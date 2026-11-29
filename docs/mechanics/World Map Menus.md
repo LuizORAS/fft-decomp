@@ -114,7 +114,10 @@ book left unfinished ([[wldcore_menu_push_sound_novel_resume_level]]: Restart
 or Read from start). In the reader, a Quit / Continue prompt
 ([[wldcore_menu_step_sound_novel_quit_level]]) saves the place, and the
 history ([[wldcore_menu_push_sound_novel_history_level]]) shows the sections
-read last. The novel's script is in [[Event Scripts]].
+read last. The novel's script is in [[Event Scripts]]. In the original only the
+Germonik Scriptures (treasure 31) opens a novel; the Developer's Cut also opens
+the four Japanese novels from the books of treasures 17-20, untranslated
+(QUIRKS.md).
 
 **Status panels.** A participant of a proposition in progress
 ([[wldcore_menu_push_participant_detail_level]]) and a unit in the Bar's
@@ -189,7 +192,7 @@ party from an ENTD.
 - The Fact section never appears: nothing sets the flag that gates it
   (QUIRKS.md).
 - Only treasure 31 names a sound novel, so the other book treasures open no
-  reader.
+  reader. The Developer's Cut gives treasures 17-20 the four Japanese novels.
 - The land and treasure details' first phase waits on a render record that the
   push never set.
 
