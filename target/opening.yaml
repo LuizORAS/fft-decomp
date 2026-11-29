@@ -101,7 +101,7 @@ functions:
   - {addr: 0x8006cb00, size: 248, name: open_menu_init_render_record_fields, hash: e55c249f3c899201}
   - {addr: 0x8006cbf8, size: 444, name: open_menu_start_music_test_list_thread, hash: a1bb85931a6abb8e}
   - {addr: 0x8006cdb4, size: 316, name: open_menu_start_music_test_controller, hash: 45eaf45a7a3b75ee}
-  - {addr: 0x8006cef0, size: 876, name: open_menu_update_music_test, hash: c7076123a75c7032}
+  - {addr: 0x8006cef0, size: 876, name: open_menu_update_music_test, hash: c7076123a75c7032, change: [IMPROVEMENTS], dc_hash: b695c20d0cb16ec0}
   - {addr: 0x8006d25c, size: 260, name: open_controller_start_text_message, hash: ef898de4d115f54e}
   - {addr: 0x8006d360, size: 108, name: open_controller_wait_text_message, hash: e623f7328948a829}
   - {addr: 0x8006d3cc, size: 180, name: open_movie_push_demo_controller, hash: 29c7eb100bdbc02b}

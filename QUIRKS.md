@@ -1296,7 +1296,13 @@ translation unit. Share their types and constants through headers.
 - The Music Test names and comments (OPEN.LZW text sections 24 and 25, text
   ids 0xC000 and 0xC800 + entry) are not translated: each string is the
   Japanese release's glyph codes around Latin fragments such as the composer
-  tags (`open_menu_update_music_test` shows them).
+  tags (`open_menu_update_music_test` shows them). The titles are informal
+  names, nearly all unlike the soundtrack album's, and the list's window is 44
+  pixels wide, so it shows only each entry's number.
+  Fixed under `IMPROVEMENTS`: the edition writes our short English translation
+  of the 96 titles, each with its composer's tag (`target/edits.yaml`), and
+  widens the list across the screen (`open_menu_update_music_test`); the
+  comments stay Japanese.
 - SCUS_942.21 0x80028f94-0x80028fe7, between `g_suzuki_smd_modulator_waveforms`
   and `g_suzuki_smd_key_octaves`, is referenced by no instruction or pointer in
   any executable: a five-byte SMD sequence (`B0 91 7F 99 90`), ten 32-bit values whose

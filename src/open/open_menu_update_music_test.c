@@ -10,7 +10,9 @@
  * on text id 0xC800 + entry: the list shows text 0xC000 + entry, section 24
  * of OPEN.LZW (the 96 track titles), and Select the same entry of section 25
  * (the composers' comments); both are still the Japanese text in this
- * release. Up and Down are withheld from the list for ten frames after each
+ * release, and the list's window, 44 pixels wide, shows only each title's
+ * number. The Developer's Cut widens it and gives the titles in English.
+ * Up and Down are withheld from the list for ten frames after each
  * selection.
  */
 void open_menu_update_music_test(open_controller_record_t* record) {
@@ -27,10 +29,18 @@ void open_menu_update_music_test(open_controller_record_t* record) {
 
     if (state->step == OPEN_MUSIC_TEST_STEP_OPEN) {
         if (!(g_open_gfx_overlay_fade.flags & OPEN_OVERLAY_FADE_ACTIVE)) {
+#ifdef IMPROVEMENTS
+            /* The Developer's Cut widens the list across the screen to show its English titles (QUIRKS.md). */
+            extent.x = 0xD8;
+            extent.y = 0xB;
+            origin.x = 0xC;
+            origin.y = 0x14;
+#else
             extent.x = 0x15;
             extent.y = 0xB;
             origin.x = 0x8C;
             origin.y = 0x14;
+#endif
             open_menu_start_music_test_list_thread(OPEN_THREAD_SLOT_MUSIC_TEST_LIST, 0x60, &extent, &origin);
             state->step = OPEN_MUSIC_TEST_STEP_IDLE;
         }

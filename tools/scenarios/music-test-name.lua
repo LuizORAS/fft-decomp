@@ -8,7 +8,8 @@
 -- (music 1, 30 and 96), each still playing about seven seconds later (the
 -- idle step unloads a finished track), Select opens a comment, Cross stops
 -- the track and Cross again returns to the title menu, and a new game started
--- from there reaches the birthday screen.
+-- from there reaches the birthday screen. The list spans the screen and its
+-- titles (OPEN.LZW section 24, read here from RAM) are in English.
 local e = emulator
 local BUTTON = e.BUTTON
 local values = {}
@@ -83,6 +84,34 @@ local function typeName(text)
     end
 end
 
+-- Entry k of the titles (text 0xC000 + k) as text: '#' for the note, '?' for
+-- a glyph outside the digits and letters.
+local function title(k)
+    local p = e.read32(e.address('world', 'g_text_section_pointers') + 4 * 24)
+    for _ = 1, k do
+        while e.read8(p) ~= 0xfe do p = p + 1 end
+        p = p + 1
+    end
+    local out = {}
+    while e.read8(p) ~= 0xfe do
+        local byte = e.read8(p)
+        if byte == 0xb2 then
+            out[#out + 1] = '#'
+        elseif byte == 0xfa then
+            out[#out + 1] = ' '
+        elseif byte >= 0xd0 and byte <= 0xdf then
+            out[#out + 1] = (byte == 0xd9 and e.read8(p + 1) == 0xb6) and '.' or '?'
+            p = p + 1
+        elseif byte < #GLYPHS then
+            out[#out + 1] = GLYPHS:sub(byte + 1, byte + 1)
+        else
+            out[#out + 1] = '?'
+        end
+        p = p + 1
+    end
+    return table.concat(out)
+end
+
 local function readTrack(tag)
     return function()
         local r = record(index())
@@ -118,7 +147,10 @@ local function musicTest(passed)
         end)
     end
     stages({
-        { wait = 120 },
+        { wait = 120, read = function()
+              values.list_width = e.read16(e.address('opening', 'g_open_music_test_list_params') + 0x0c)
+              values.title_1, values.title_30, values.title_96 = title(0), title(29), title(95)
+          end },
         { queue = { { BUTTON.CIRCLE, 12 } }, wait = 420, read = readTrack('first') },
         { queue = taps(BUTTON.DOWN, 29), wait = 29 * 30 + 60 },
         { queue = { { BUTTON.CIRCLE, 12 } }, wait = 420, read = readTrack('middle') },
@@ -177,6 +209,7 @@ return {
         original = { typed = 'Music', screen = 'birthday' },
         dc = { typed = 'Music', screen = 'music test', first_music_id = 1, first_playing = 1, first_row = 0,
             middle_music_id = 30, middle_playing = 1, middle_row = 29, last_music_id = 96, last_playing = 1,
-            last_row = 95, comment_open = 1, after_music_test = 'title', next_new_game = 'birthday' },
+            last_row = 95, comment_open = 1, after_music_test = 'title', next_new_game = 'birthday', list_width = 240,
+            title_1 = '# 1 Daimyo Parade REZON', title_30 = '#30 Bear at Butcher REZON', title_96 = '#96 FearAfter myu' },
     },
 }
