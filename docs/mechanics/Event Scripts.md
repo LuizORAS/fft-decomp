@@ -205,8 +205,8 @@ with the save (`g_main_sound_novel_records`).
 The disc holds six novels. Novels 1-4 are Japanese, each about 255 sections
 with 83 to 167 branches on a choice and one to three sections that end the
 reading: the first keeps a counter shown as an airship's HP, the second runs
-countdowns of three and four minutes, and its shortest reading to its end
-waits one out. Novel 5 is the Germonik Scriptures, 39 sections read in a row,
+countdowns of three and four minutes, and no reading of it reaches its end
+before one runs out. Novel 5 is the Germonik Scriptures, 39 sections read in a row,
 and novel 6 a test menu. A treasure names its novel by this number in
 `g_wldcore_treasure_sound_novel_ids` (0 for none); the reader's index is the
 number minus 1.

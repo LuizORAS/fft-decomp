@@ -1288,6 +1288,15 @@ translation unit. Share their types and constants through headers.
   Fixed under `IMPROVEMENTS`: the edition gives treasures 17-20 novels 1-4
   (`target/edits.yaml`), the four Japanese novels on the disc, whose text stays
   untranslated; the books' descriptions still do not say that Triangle reads them.
+- `wldcore_sound_novel_reset_selected_record` clears the open novel's bookmark
+  at the end of a reading (`wldcore_menu_step_sound_novel_level`) without the
+  `index < 5` test of `wldcore_sound_novel_run_until_yield` and
+  `wldcore_menu_step_treasure_detail_level`: ending novel 6 (index 5) would
+  write a sixth record past `g_main_sound_novel_records`, over the last bytes of
+  `g_main_land_discovery_date_bits`, `g_main_card_bios_events` and the start of
+  `g_main_item_quantities` (0x800596b8-0x800596e3). No treasure names novel 6,
+  and the Developer's Cut opens only novels 1-5; a port or mod that opens it
+  needs the test.
 - World-map script opcodes 0x10 and 0x11 pass on a date on or after and on or
   before their operand (`wldcore_script_check_date_on_or_after`,
   `_on_or_before`); scenario condition types 16 and 17 are the reverse

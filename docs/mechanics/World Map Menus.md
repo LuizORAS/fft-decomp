@@ -111,8 +111,9 @@ shows the sections that [[wldcore_menu_build_brave_story_entries]] lists
 ([[wldcore_menu_step_treasure_detail_level]]) opens the reader
 ([[wldcore_menu_push_sound_novel_level]]), or first the prompt to resume a
 book left unfinished ([[wldcore_menu_push_sound_novel_resume_level]]: Restart
-or Read from start). In the reader, a Quit / Continue prompt
-([[wldcore_menu_step_sound_novel_quit_level]]) saves the place, and the
+or Read from start). In the reader, each section entered is copied into the
+novel's bookmark (the first five novels), so the Quit / Continue prompt
+([[wldcore_menu_step_sound_novel_quit_level]]) leaves the place saved, and the
 history ([[wldcore_menu_push_sound_novel_history_level]]) shows the sections
 read last. The novel's script is in [[Event Scripts]]. In the original only the
 Germonik Scriptures (treasure 31) opens a novel; the Developer's Cut also opens
