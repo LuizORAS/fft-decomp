@@ -193,13 +193,23 @@ of action at a time:
 
 WLDCORE reads the sound novels with their own interpreter
 ([[wldcore_sound_novel_run_until_yield]]), one 32-bit instruction at a time
-from 54 opcodes. A novel's script and text come from `SNPLBIN.BIN`
-([[wldcore_sound_novel_load_files]]) and its pictures from `WLDPIC.BIN`.
-The script shows text and pictures, branches on the choice the reader makes,
-at random, on flags or on a counter, plays sounds and music, fades the
-screen and runs a countdown. Each section entered is marked read
-(`g_main_sound_novel_section_bits`), and the first five novels keep a
-bookmark with the save (`g_main_sound_novel_records`).
+from 54 opcodes. A novel's script comes from `SNPLBIN.BIN`, its text from
+`SNPLMES.BIN` ([[wldcore_sound_novel_load_files]]) and its pictures from
+`WLDPIC.BIN`. The script shows text and pictures, branches on the choice the
+reader makes, at random, on flags or on a counter, plays sounds and music,
+fades the screen and runs a countdown, which no instruction stops: it runs out
+or the reader closes. Each section entered is marked read
+(`g_main_sound_novel_section_bits`), and the first five novels keep a bookmark
+with the save (`g_main_sound_novel_records`).
+
+The disc holds six novels. Novels 1-4 are Japanese, each about 255 sections
+with 83 to 167 branches on a choice and one to three sections that end the
+reading: the first keeps a counter shown as an airship's HP, the second runs
+countdowns of three and four minutes, and no reading of it reaches its end
+before one runs out. Novel 5 is the Germonik Scriptures, 39 sections read in a row,
+and novel 6 a test menu. A treasure names its novel by this number in
+`g_wldcore_treasure_sound_novel_ids` (0 for none); the reader's index is the
+number minus 1.
 
 ### Formation tutorials
 

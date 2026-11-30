@@ -1416,7 +1416,7 @@ functions:
   - {addr: 0x80186e78, size: 44, name: battle_formula_damage_target_missing_hp, hash: aeec8464c74ad5c3}
   - {addr: 0x80186ea4, size: 44, name: battle_formula_set_brave_loss_y, hash: c33db6df89772a17}
   - {addr: 0x80186ed0, size: 256, name: battle_formula_apply_weather_elemental_effects, hash: 67bc5f454dd4dcc6}
-  - {addr: 0x80186fd0, size: 40, name: battle_formula_apply_weapon_element, hash: 0e63aead82382650}
+  - {addr: 0x80186fd0, size: 40, name: battle_formula_apply_weapon_element, hash: 0e63aead82382650, change: [IMPROVEMENTS], dc_hash: 4ada2a73c6a0afa9}
   - {addr: 0x80186ff8, size: 260, name: battle_formula_apply_ability_element, hash: bcc5c45352ec9962, change: [FIX_BUGS], dc_hash: a3b5b4876958390c}
   - {addr: 0x801870fc, size: 84, name: battle_formula_apply_elemental_absorption, hash: a4da38a8c28fee60}
   - {addr: 0x80187150, size: 248, name: battle_formula_calculate_faith, hash: 2ee629ef8667424d}
@@ -1717,7 +1717,7 @@ functions:
   - {addr: 0x8019c280, size: 340, name: battle_ai_take_best_origin, hash: 73020a4fc24dfbde}
   - {addr: 0x8019c3d4, size: 1304, name: battle_ai_build_origin_and_target_tiles, hash: fc6ef51e7636d2e8}
   - {addr: 0x8019c8ec, size: 680, name: battle_ai_build_targetable_tile_mask, hash: 4e2a9dc6a6cee172, change: [FIX_BUGS], dc_hash: 13704e220e9ec371}
-  - {addr: 0x8019cb94, size: 520, name: battle_ai_build_monster_skill_tile_mask, hash: 3c2dbeca3eb019d1, change: [FIX_BUGS], dc_hash: 1082ef03a9e051eb}
+  - {addr: 0x8019cb94, size: 520, name: battle_ai_build_monster_skill_tile_mask, hash: 3c2dbeca3eb019d1, change: [FIX_BUGS], dc_hash: 2f2a434ecc4b92f5}
   - {addr: 0x8019cd9c, size: 1148, name: battle_ai_evaluate_target_tiles, hash: 48dc3babee0d6a0e}
   - {addr: 0x8019d218, size: 124, name: battle_ai_find_unit_on_target_tile, hash: 94c60f8e4da13419}
   - {addr: 0x8019d294, size: 116, name: battle_ai_find_unit_at_coordinates, hash: d857ff9b76d7522e}

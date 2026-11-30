@@ -31,8 +31,8 @@ runs that id's handler once per target and strike.
   raises lightning to 5/4, a snowstorm raises ice to 5/4; then the target's
   affinities: Absorb turns the damage into healing, Null nullifies the hit,
   Half halves and Weak doubles it. Oil should double fire damage but never
-  does (`QUIRKS.md`); in the Developer's Cut it doubles a fire ability's
-  damage before the affinities.
+  does (`QUIRKS.md`); in the Developer's Cut it doubles the damage of a fire
+  ability or a fire weapon's strike before the affinities.
 - **Faith.** Magic scales by target Faith * attacker Faith / 10000; the
   Faith status counts as 100 and Innocent as 0. Some formulas skip Faith,
   and the Un-Truth formula scales by (100 - Faith) instead.
@@ -260,9 +260,10 @@ retail abilities, weapons, consumables or commands that select the formula.
 ## Quirks and debts
 
 - Oil never raises fire damage: [[battle_formula_apply_ability_element]]
-  doubles XA after the damage is stored (`QUIRKS.md`). The Developer's Cut
-  doubles the stored damage; weapon strikes still skip Oil (not the spells
-  a weapon casts).
+  doubles XA after the damage is stored, and
+  [[battle_formula_apply_weapon_element]] (strike, Throw, Holy Sword, Mighty
+  Sword) never tests Oil (`QUIRKS.md`). The Developer's Cut doubles the
+  stored damage on both paths, and the first fire hit takes the Oil off.
 - The Healing Staff ([[battle_formula_weapon_heal]]) applies the zodiac
   compatibility twice, and the target's Defense Up and Protect cut its
   healing (`QUIRKS.md`). The Developer's Cut applies the compatibility once.

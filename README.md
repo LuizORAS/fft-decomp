@@ -64,6 +64,17 @@ it, the same source is meant to build:
   variety of random enemy equipment. An audit checked the claims behind every
   block, and `QUIRKS.md` says what War of the Lions (PSP) does with most of
   them.
+- **Build 3.1d** (tag `build-3.1d`): the Developer's Cut makes its first
+  improvements and its first edits of game data. The name "Music" opens the
+  Music Test, whose 96 titles now read in English; the four book treasures
+  open the four Japanese sound novels the disc held unused; Oil doubles a
+  fire weapon's damage as it does a fire ability's; and two water abilities
+  get their names, and one its help, right. Two leftover bugs are fixed: the
+  EQUIP item sort and the AI's Monster Skill height test. An inventory of
+  what the disc holds unused came before the improvements; the rest of it
+  stays as retail, since restoring it would take design of our own, and so
+  do two rules measured and left alone. A blind reviewer audited the claims
+  at the end of each phase of work.
 
 ## Getting started
 

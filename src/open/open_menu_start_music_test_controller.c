@@ -7,8 +7,8 @@
  *
  * The list is drawn by the WORLD menu frame, which this turns on with Circle,
  * Cross and Select withheld from it and ordering-table entry 4 as its base. The
- * only caller is step 5 of open_title_step_new_game_start, which nothing sets
- * (QUIRKS.md). */
+ * only caller is step 5 of open_title_step_new_game_start, which nothing in the
+ * original sets (QUIRKS.md). */
 void open_menu_start_music_test_controller(void) {
     s32 i;
     s32 four;
