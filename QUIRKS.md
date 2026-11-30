@@ -1259,7 +1259,8 @@ translation unit. Share their types and constants through headers.
 - `battle_unit_find_war_trophies_and_bonus_money` computes
   `level_bonus_money` ((highest enemy level - lowest party level) * 100, 0
   once a player unit has fallen) and nothing reads it; REQUIRE pays
-  `level_sum_money` and `bonus_money`.
+  `level_sum_money` and `bonus_money`. War of the Lions (PSP) computes the
+  same field and never reads it either.
 - `src/battle/battle_ai_load_ability_entry.c`: with Throw Item the AI gives an
   item a range of the unit's Move; `battle_target_set_panels_for_action` uses
   4, and gives a Mime the same. War of the Lions (PSP) uses the Move too.
