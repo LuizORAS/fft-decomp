@@ -136,9 +136,12 @@ An entry an edition changes keeps describing the retail code and ends with
 - `src/battle/battle_formula_apply_ability_element.c`: Oil doubles XA against fire, but every
   caller has already stored XA * YA as the HP damage, so Oil never raises fire damage (it is still
   marked for removal). Players know this as Oil having no effect in the PlayStation version.
-  The weapon-element path (`battle_formula_apply_weapon_element`) does not test Oil at all.
-  War of the Lions (PSP) doubles the stored damage.
-  Fixed under `FIX_BUGS`: Oil doubles the stored damage of a fire ability, as Weak does (a target that absorbs fire heals twice as much); the Glacier Gun's fire spells and the spells Flame Rod and Flame Whip cast are abilities, and a weapon's strike still skips Oil.
+  The weapon-element path (`battle_formula_apply_weapon_element`: a weapon's strike, Throw,
+  Holy Sword, Mighty Sword) does not test Oil at all, so a fire weapon's strike or a thrown Fire Ball
+  deals its plain damage and leaves the Oil on, though Grease Touch's help says Oil increases fire
+  damage. War of the Lions (PSP) doubles the stored damage of abilities; its weapon strikes still skip Oil.
+  Fixed under `FIX_BUGS`: Oil doubles the stored damage of a fire ability, as Weak does (a target that absorbs fire heals twice as much); the Glacier Gun's fire spells and the spells Flame Rod and Flame Whip cast are abilities.
+  Fixed under `IMPROVEMENTS`: the weapon-element path tests Oil the same way, so a Flame Rod or Flame Whip strike and a thrown Fire Ball double too and take the Oil off; Jump applies no element and stays as it is.
 - `src/battle/battle_action_init_current_ability_strike_data.c`: the range-data
   guard `ability_id >= 0 || ability_id < ABILITY_ID_ITEM_FIRST` is always true
   (`&&` was presumably meant), so item ids read past the table; only the
