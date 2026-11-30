@@ -223,7 +223,7 @@ s32 battle_menu_display_projected_action_effect(
         }
     }
 
-    g_menu_selected_unit_status.projected_display_value = value;
+    g_menu_selected_unit_status.screen.projected_display_value = value;
     if (image != BATTLE_ACTION_DISPLAY_IMAGE_NONE && (image != 0 || show_empty != 0)) {
         rect = &g_battle_action_display_image_rects[image];
         params->x_load = rect->u;

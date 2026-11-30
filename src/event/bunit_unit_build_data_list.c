@@ -32,7 +32,7 @@ s32 bunit_unit_build_data_list(s32 mode, s32 unit_data, s32 sort_mode) {
     }
 
     for (i = 0; i < shown; i++) {
-        g_bunit_unit_records[i].unit_count = total;
+        g_bunit_unit_records[i].status.unit_count = total;
     }
     g_bunit_unit_count = shown;
     bunit_unit_sort_index_list_by_order_keys(sort_mode);

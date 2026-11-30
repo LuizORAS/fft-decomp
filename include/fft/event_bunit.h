@@ -376,15 +376,10 @@ void bunit_text_start_selection_thread(s32 thread_data);
 /* Unit List menu snapshot built from battle_stats_t, with display values and
  * the battle_id used to return the selected unit. */
 typedef struct bunit_unit {
-    s16 level;      /* 0x00; getters at 0x801c4054..0x801c4163 read level, experience, brave and faith */
-    s16 team_kind;  /* 0x02 */
-    s16 list_index; /* 0x04 */
-    s16 unit_count; /* 0x06; shown units plus eggs in each billboard record */
-    s16 experience; /* 0x08 */
-    s16 entd_slot;  /* 0x0a */
-    battle_menu_unit_status_gauge_t gauges[3]; /* 0x0c; HP, MP and CT */
-    s16 formation_index;                       /* 0x1e */
-    u8 _unused_020[2];
+    /* 0x00; copied whole to the panel billboards. unit_index is the unit's battle id, unit_count the shown
+     * units plus eggs and screen.formation_index the unit's formation index. The grid's getters
+     * (bunit_unit_get_current_stat, _get_level, _get_experience and _get_max_stat) read it. */
+    battle_menu_unit_status_record_t status;
     s16 name_index; /* 0x22 */
     s16 job_id;     /* 0x24; used when character_identity is 0x82 */
     s16 brave;      /* 0x26 */
@@ -429,7 +424,8 @@ typedef char bunit_unit_mount_info_must_be_0x73[((unsigned long)&((bunit_unit_t*
 typedef char bunit_unit_battle_id_must_be_0x2c[((unsigned long)&((bunit_unit_t*)0)->battle_id == 0x2C) ? 1 : -1];
 typedef char bunit_unit_faith_must_be_0x28[((unsigned long)&((bunit_unit_t*)0)->faith == 0x28) ? 1 : -1];
 typedef char bunit_unit_brave_must_be_0x26[((unsigned long)&((bunit_unit_t*)0)->brave == 0x26) ? 1 : -1];
-typedef char bunit_unit_experience_must_be_0x08[((unsigned long)&((bunit_unit_t*)0)->experience == 0x08) ? 1 : -1];
+typedef char
+    bunit_unit_experience_must_be_0x08[((unsigned long)&((bunit_unit_t*)0)->status.experience == 0x08) ? 1 : -1];
 typedef char bunit_unit_uses_monster_skillset_must_be_0x3e
     [((unsigned long)&((bunit_unit_t*)0)->uses_monster_skillset == 0x3e) ? 1 : -1];
 typedef char

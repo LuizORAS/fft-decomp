@@ -11,46 +11,48 @@ void equip_unit_build_data_from_battle_stats(battle_stats_t* stats, equip_unit_d
     u16 capped;
 
     memset(unit, 0, sizeof(equip_unit_data_t));
-    unit->level = stats->level <= UNIT_LEVEL_MAX ? stats->level : UNIT_LEVEL_MAX;
+    unit->status.level = stats->level <= UNIT_LEVEL_MAX ? stats->level : UNIT_LEVEL_MAX;
     if (stats->team_flags & BATTLE_TEAM_MASK) {
-        unit->team_kind = 1;
+        unit->status.team_kind = 1;
     }
     if (!(stats->team_flags & BATTLE_TEAM_OR_PLAYER_CONTROL_MASK)) {
-        unit->team_kind = 2;
+        unit->status.team_kind = 2;
     }
     i = battle_turn_find_unit_in_at_list(stats);
     value = -1;
     if (i >= 0) {
         value = i + 1;
     }
-    unit->list_index = value;
-    unit->experience = stats->experience < UNIT_LEVEL_UP_EXPERIENCE ? stats->experience : UNIT_LEVEL_EXPERIENCE_MAX;
-    unit->unit_index = stats->entd_slot;
+    unit->status.list_index = value;
+    unit->status.experience
+        = stats->experience < UNIT_LEVEL_UP_EXPERIENCE ? stats->experience : UNIT_LEVEL_EXPERIENCE_MAX;
+    unit->status.unit_index = stats->entd_slot;
     capped = MAX_HP_MP_CAP;
     if (stats->hp <= MAX_HP_MP_CAP) {
         capped = stats->hp;
     }
-    unit->gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_HP].value = capped;
+    unit->status.gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_HP].value = capped;
     capped = MAX_HP_MP_CAP;
     if (stats->max_hp <= MAX_HP_MP_CAP) {
         capped = stats->max_hp;
     }
-    unit->gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_HP].max = capped;
+    unit->status.gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_HP].max = capped;
     capped = MAX_HP_MP_CAP;
     if (stats->mp <= MAX_HP_MP_CAP) {
         capped = stats->mp;
     }
-    unit->gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_MP].value = capped;
+    unit->status.gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_MP].value = capped;
     capped = MAX_HP_MP_CAP;
     if (stats->max_mp <= MAX_HP_MP_CAP) {
         capped = stats->max_mp;
     }
-    unit->gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_MP].max = capped;
-    unit->gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_CT].value = stats->has_turn != 1 ? stats->ct : UNIT_TURN_CT_THRESHOLD;
-    if (unit->gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_CT].value > UNIT_TURN_CT_THRESHOLD) {
-        unit->gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_CT].value = UNIT_TURN_CT_THRESHOLD;
+    unit->status.gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_MP].max = capped;
+    unit->status.gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_CT].value
+        = stats->has_turn != 1 ? stats->ct : UNIT_TURN_CT_THRESHOLD;
+    if (unit->status.gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_CT].value > UNIT_TURN_CT_THRESHOLD) {
+        unit->status.gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_CT].value = UNIT_TURN_CT_THRESHOLD;
     }
-    unit->gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_CT].max = UNIT_TURN_CT_THRESHOLD;
+    unit->status.gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_CT].max = UNIT_TURN_CT_THRESHOLD;
     unit->identity.unit_index = stats->entd_slot;
     unit->identity.job_id = stats->job_id;
     unit->identity.brave = stats->brave;

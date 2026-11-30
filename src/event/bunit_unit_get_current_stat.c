@@ -11,13 +11,13 @@ s32 bunit_unit_get_current_stat(s32 unit_index) {
     mode = g_bunit_unit_stat_mode;
     if (mode == MENU_UNIT_READOUT_HP) {
         entry = g_bunit_unit_pointers[unit_index];
-        value = entry->gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_HP].value;
+        value = entry->status.gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_HP].value;
     } else if (mode == MENU_UNIT_READOUT_MP) {
         entry = g_bunit_unit_pointers[unit_index];
-        value = entry->gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_MP].value;
+        value = entry->status.gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_MP].value;
     } else if (mode == MENU_UNIT_READOUT_CT) {
         entry = g_bunit_unit_pointers[unit_index];
-        value = entry->gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_CT].value;
+        value = entry->status.gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_CT].value;
     }
     g_bunit_unit_current_stat_value = value;
     return g_bunit_unit_current_stat_value;

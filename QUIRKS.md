@@ -1016,10 +1016,6 @@ written that way.
 
 ## Declaration leads
 
-- The unit status record (`battle_menu_unit_status_record_t`, `include/fft/menu.h`)
-  is laid out again by the heads of `equip_unit_data_t` and `bunit_unit_t`,
-  which hold other fields at 0x1e and 0x20, and by HELPMENU's raw
-  `g_helpmenu_active_banner`.
 - `jobstts_gfx_context_t` (`include/fft/event_jobstts.h`, 244 bytes) follows the
   pool layout of `bunit_menu_gfx_context_t` (`include/fft/gfx.h`, 236 bytes, shared
   by BUNIT, EQUIP and WORLD) through `0x5c` under other pool names, but has no

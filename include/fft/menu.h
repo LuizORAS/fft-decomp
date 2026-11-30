@@ -499,8 +499,8 @@ s32 text_start_thread_if_idle(s32 thread_id, s32 parameter_0, s32 key, s32 param
  * require_panel_copy_battle_stats_to_gauges, wldcore_unit_build_status_panel_data) fill the first 0x1e bytes,
  * *_menu_display_hovered_unit_stats and the *_render_unit_status_panel_thread editors draw it, and
  * menu_get_active_turn_panels saves the banner whole as 0x22 bytes. Equipment previews use the HP and MP gauges' bonus
- * fields. Type debt (QUIRKS.md): the head of equip_unit_data_t and HELPMENU's g_helpmenu_active_banner lay it out
- * again. */
+ * fields. The unit records of WORLD (world_unit_t), EQUIP (equip_unit_data_t) and BUNIT (bunit_unit_t) begin
+ * with one, which their screens copy whole into a billboard. */
 typedef struct battle_menu_unit_status_record {
     s16 level;      /* 0x00; debugchr_editor_apply_values_to_battle_unit writes it back */
     s16 team_kind;  /* 0x02: 0 ally, 1 enemy, 2 neutral, 3 auto-battle; selects the status icon,
@@ -511,8 +511,12 @@ typedef struct battle_menu_unit_status_record {
     s16 experience; /* 0x08; written back with level */
     s16 unit_index; /* 0x0a; the battle id in battle, the party index in the WORLD and WLDCORE panels */
     battle_menu_unit_status_gauge_t gauges[3]; /* 0x0c: BATTLE_MENU_UNIT_STATUS_*; CT max is always 100 */
-    s16 projected_display_value;               /* 0x1e */
-    u16 projected_hit_percent;                 /* 0x20 */
+    union {
+        s16 projected_display_value; /* the billboards: the projected action value, which BATTLE writes */
+        s16 battle_id;               /* EQUIP's unit records */
+        s16 formation_index;         /* BUNIT's unit records */
+    } screen;                        /* 0x1e: each screen's own value */
+    u16 projected_hit_percent; /* 0x20; the billboards, written by BATTLE; unused in the EQUIP and BUNIT records */
 } battle_menu_unit_status_record_t;
 typedef char battle_menu_unit_status_record_size_must_be_34[(sizeof(battle_menu_unit_status_record_t) == 34) ? 1 : -1];
 
