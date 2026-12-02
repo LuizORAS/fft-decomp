@@ -14,6 +14,6 @@ void jobstts_gfx_init_primitive_buffers(jobstts_gfx_context_t* context) {
         SetTile(&context->tiles[i]);
     }
     for (i = 0; i < g_jobstts_gfx_draw_move_capacity; i++) {
-        SetDrawMove(&context->draw_moves[i]);
+        SetDrawMove(&context->moves[i]);
     }
 }

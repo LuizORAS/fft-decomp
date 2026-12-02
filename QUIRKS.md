@@ -1016,10 +1016,6 @@ written that way.
 
 ## Declaration leads
 
-- `jobstts_gfx_context_t` (`include/fft/event_jobstts.h`, 244 bytes) follows the
-  pool layout of `bunit_menu_gfx_context_t` (`include/fft/gfx.h`, 236 bytes, shared
-  by BUNIT, EQUIP and WORLD) through `0x5c` under other pool names, but has no
-  draw-mode pool pointer at `0x60`.
 - WLDCORE's `g_wldcore_calendar_zodiac_start_dates` (`include/fft/wldcore.h`) holds `calendar_date_t` records; OPEN's `g_open_birthday_zodiac_start_dates` is the same `{month, day}` table as a flat `[24]` of bytes, because the `[12][2]` spelling changes its
   reader's code.
 - The movement step byte is one bit-field record (`battle_move_step_t`) in

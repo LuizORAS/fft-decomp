@@ -120,7 +120,9 @@ s32 jobstts_job_is_current_mastered(s32 unused_row);
 /* Drawing: the two graphics contexts and their primitive pools, quads, draw areas, VRAM transfers and
  * the window-opening step. */
 
-/* Per-buffer primitive-pool pointers used by JOBSTTS.OUT's renderer. */
+/* Per-buffer primitive-pool pointers used by JOBSTTS.OUT's renderer: the pools of bunit_menu_gfx_context_t under the
+ * same names, in its own type because the two contexts are 244 bytes apart and nothing reads or writes past the pools
+ * (no draw-mode pool, no environments). */
 typedef struct jobstts_gfx_context {
     u32* otag;                /* 0x00 */
     POLY_F3* poly_f3;         /* 0x04 */
@@ -131,7 +133,7 @@ typedef struct jobstts_gfx_context {
     POLY_GT3* poly_gt3;       /* 0x18 */
     POLY_G4* poly_g4;         /* 0x1c */
     POLY_GT4* poly_gt4;       /* 0x20 */
-    LINE_F2* line_f2;         /* 0x24 */
+    LINE_F2* lines;           /* 0x24 */
     LINE_F3* line_f3;         /* 0x28 */
     LINE_F4* line_f4;         /* 0x2c */
     LINE_G2* line_g2;         /* 0x30 */
@@ -146,7 +148,7 @@ typedef struct jobstts_gfx_context {
     SPRT* sprites;       /* 0x4c */
     SPRT_8* sprites_8;   /* 0x50; 0x10 stride */
     SPRT_16* sprites_16; /* 0x54 */
-    DR_MOVE* draw_moves; /* 0x58 */
+    DR_MOVE* moves;      /* 0x58 */
     DR_AREA* draw_areas; /* 0x5c */
     u8 _unused_60[0x94]; /* 0x60 */
 } jobstts_gfx_context_t;
