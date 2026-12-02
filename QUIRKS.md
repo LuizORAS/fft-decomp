@@ -1018,10 +1018,6 @@ written that way.
 
 - WLDCORE's `g_wldcore_calendar_zodiac_start_dates` (`include/fft/wldcore.h`) holds `calendar_date_t` records; OPEN's `g_open_birthday_zodiac_start_dates` is the same `{month, day}` table as a flat `[24]` of bytes, because the `[12][2]` spelling changes its
   reader's code.
-- The movement step byte is one bit-field record (`battle_move_step_t`) in
-  three places: the path elements (`battle_unit_t.path`),
-  `battle_unit_t.current_path_step` and the working global
-  `g_battle_move_step_value`.
 - `g_main_item_location_flags` (`0x80059414`): only the first 64 bytes (512
   Move-Find bits) are proven; the next 64-byte block is saved with it but has no
   known meaning.
