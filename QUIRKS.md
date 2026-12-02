@@ -1016,23 +1016,23 @@ written that way.
 
 ## Declaration leads
 
-- WLDCORE's `g_wldcore_calendar_zodiac_start_dates` (`include/fft/wldcore.h`) holds `calendar_date_t` records; OPEN's `g_open_birthday_zodiac_start_dates` is the same `{month, day}` table as a flat `[24]` of bytes, because the `[12][2]` spelling changes its
-  reader's code.
+- WLDCORE's `g_wldcore_calendar_zodiac_start_dates` (`include/fft/wldcore.h`)
+  holds `calendar_date_t` records; OPEN's `g_open_birthday_zodiac_start_dates`
+  is the same `{month, day}` table as a flat `[24]` of bytes.
+  `open_birthday_to_zodiac_date` keeps the table and its day column (the table
+  plus 1) in registers and reads a month one byte before its day, which the
+  flat `[i * 2]`/`[i * 2 + 1]` indexing compiles to and none of the four other
+  spellings measured does: `calendar_date_t[12]` or `[12][2]` makes the routine
+  332 bytes instead of 300, and a pointer to the table or to a record gives
+  other code.
 - `g_main_item_location_flags` (`0x80059414`): only the first 64 bytes (512
   Move-Find bits) are proven; the next 64-byte block is saved with it but has no
   known meaning.
 - `gfx_init_image_loading` takes a `void*` primitive that is either a
-  `POLY_FT4` or a `SPRT` (code `0x64`, whose `w`/`h` overlap `x1`/`y1`). A
-  typed version needs a primitive union or separate SPRT/POLY_FT4 paths.
-- `void*` parameters whose callers pass another view of the data:
-  `battle_gfx_set_draw_mode_from_origin` (a window record for its `mode0`
-  `DR_MODE`), `battle_map_store_selected_tile_coordinates` (an `s16[3]` as an
-  `SVECTOR`; only three 16-bit values are written), `open_gfx_load_opntex_into_frame_buffer`
-  (OPNTEX bytes read as words), `world_menu_build_sprite_page` and its BATTLE
-  twin (a `RECT` as an image location), `world_menu_init_and_load_scrollable_list`
-  (menu scripts as a list record) and
-  `world_menu_run_script_with_palette_mode` (display scripts declared as
-  `u8[]`, `s16[]` or `world_menu_window_command_t`).
+  `POLY_FT4` or a `SPRT` (code `0x64`, whose `w`/`h` overlap `x1`/`y1`) and
+  picks its path by the primitive's code. It stays `void*`, a format
+  dispatch: a union of the two primitives would need a cast or a union-typed
+  record at each of its 101 calls in the sources.
 - `g_wldcore_sound_quad_command_bytes` (`0x8009ec18`) starts one row before
   the sound rows, which begin at `0x8009ec1c` for sound id 1: its row 0 is the
   eighth 32-bit entry of `g_wldcore_tutorial_event_ids`, whose eight entries
