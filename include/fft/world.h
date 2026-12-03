@@ -381,7 +381,9 @@ extern world_glyph_blit_t g_world_gfx_image_blit_destination;
 extern world_glyph_blit_t g_world_gfx_image_blit_source;
 extern RECT g_world_gfx_temporary_draw_area;
 extern s8 g_world_gfx_vsync_mode;
-extern u16 g_world_gfx_draw_area_scale_percent[];
+/* The option copy's twelve crop percentages; menu_build_scaled_draw_area_packets reads them as
+ * g_menu_draw_area_scale_percent (an override). */
+extern const u16 g_world_gfx_draw_area_scale_percent[12];
 
 /* A full-screen texture window (x=0, y=0, w=0x100, h=0x100 in the WORLD data
  * at 0x8016e44c), copied verbatim into a menu record's DR_MODE by
@@ -1909,8 +1911,9 @@ extern RECT g_world_menu_item_palette_rect;
 extern RECT g_world_menu_unit_image_rect_a;
 extern RECT g_world_menu_unit_image_rect_b;
 extern clut_t g_world_menu_common_clut_data;
-extern const u16 g_world_menu_zoom_percentages[12]; /* twelve crop percentages, indexed by step */
-extern s16* g_world_menu_entry_text_id_tables[];    /* 16-bit tables selected by entry select_text_table */
+/* The menu-screen copy's twelve crop percentages, read as g_menu_draw_area_scale_percent. */
+extern const u16 g_world_menu_zoom_percentages[12];
+extern s16* g_world_menu_entry_text_id_tables[]; /* 16-bit tables selected by entry select_text_table */
 extern s32 g_world_menu_number_entry_digit_steps[];
 extern s32 g_world_menu_indicator_packet_index[2];
 extern s32 g_world_menu_indicator_brightness[2];

@@ -1080,11 +1080,13 @@ through headers.
   `battle_move_set_float_step_delta_edge_to_center`, compiled from the
   `battle_move_set_unit_step_delta_*` sources;
   `text_advance_cursor_with_backreferences` and
-  `menu_text_advance_cursor_with_backreferences` (in BATTLE and WORLD); and
-  WORLD's two thin-window-frame threads. Separate sources:
-  `world_menu_set_cursor_position` and `world_menu_init_cursor_position`, and
-  WORLD's `world_option_gfx_build_scaled_draw_area_packets` and
-  `world_screen_gfx_build_scaled_draw_area_packets`. The two copies named
+  `menu_text_advance_cursor_with_backreferences` (in BATTLE and WORLD);
+  WORLD's two thin-window-frame threads; and `world_menu_set_cursor_position`
+  and `world_menu_init_cursor_position`. WORLD's
+  `world_option_gfx_build_scaled_draw_area_packets` and
+  `world_screen_gfx_build_scaled_draw_area_packets` compile from
+  `src/shared/menu/menu_build_scaled_draw_area_packets.c`, as its unit panels'
+  copy does, each reading its own percentage table. The two copies named
   unused have no caller.
 - Overlays share load addresses, so an address match is not an identity
   match. Compare bytes: REQUIRE and EQUIP both have code at `0x801c2dcc`, and

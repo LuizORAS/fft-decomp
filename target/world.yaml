@@ -546,7 +546,7 @@ functions:
   - {addr: 0x8010088c, size: 3184, name: world_option_menu_run_list_thread, hash: 632132e7dd8d11d5, profile: gcc-2.6.3_O2_aspsx-2.34_divcheck}
   - {addr: 0x801014fc, size: 40, name: world_option_text_set_blit_source_rect, hash: 8c3c61992650378d}
   - {addr: 0x80101524, size: 24, name: world_option_text_set_blit_destination, hash: f57d9a174ce12b8e}
-  - {addr: 0x8010153c, size: 464, name: world_option_gfx_build_scaled_draw_area_packets, hash: c493e8c86806a8b3}
+  - {addr: 0x8010153c, size: 464, name: world_option_gfx_build_scaled_draw_area_packets, hash: c493e8c86806a8b3, source: src/shared/menu/menu_build_scaled_draw_area_packets.c, source_symbol: menu_build_scaled_draw_area_packets}
   - {addr: 0x8010170c, size: 52, name: world_option_gfx_init_scaled_draw_area_packets, hash: babbe0634130c090, source: src/shared/menu/menu_init_scaled_draw_area_packets.c, source_symbol: menu_init_scaled_draw_area_packets}
   - {addr: 0x80101740, size: 1424, name: world_option_menu_window_frame_thread, hash: 2f0fa75a8ad2ccd3}
   - {addr: 0x80101cd0, size: 1436, name: world_option_menu_thin_window_frame_thread, hash: 96f16acf0efe9d12}
@@ -632,7 +632,7 @@ functions:
   - {addr: 0x801097dc, size: 3236, name: world_screen_build_at_list, hash: fbd15105f39ab67f, profile: gcc-2.6.3_O2_aspsx-2.34_divcheck}
   - {addr: 0x8010a480, size: 40, name: world_gfx_set_blit_source_rect, hash: 9b7f8b6f740c2815, source: src/world/world_option_text_set_blit_source_rect.c, source_symbol: world_option_text_set_blit_source_rect}
   - {addr: 0x8010a4a8, size: 24, name: world_gfx_set_blit_dest_position, hash: 573a5fe65290d88d}
-  - {addr: 0x8010a4c0, size: 464, name: world_screen_gfx_build_scaled_draw_area_packets, hash: a51f79f9dce9dafc}
+  - {addr: 0x8010a4c0, size: 464, name: world_screen_gfx_build_scaled_draw_area_packets, hash: a51f79f9dce9dafc, source: src/shared/menu/menu_build_scaled_draw_area_packets.c, source_symbol: menu_build_scaled_draw_area_packets}
   - {addr: 0x8010a690, size: 52, name: world_screen_gfx_init_scaled_draw_area_packets, hash: 5daaf3af4a8fceaa, source: src/shared/menu/menu_init_scaled_draw_area_packets.c, source_symbol: menu_init_scaled_draw_area_packets}
   - {addr: 0x8010a6c4, size: 1444, name: world_screen_menu_window_frame_thread, hash: ed4c0f0ead7f4d22}
   - {addr: 0x8010ac68, size: 1436, name: world_screen_menu_thin_window_frame_thread, hash: 82f4d7b2eeb33719, source: src/world/world_option_menu_thin_window_frame_thread.c, source_symbol: world_option_menu_thin_window_frame_thread}
@@ -966,7 +966,7 @@ functions:
   - {addr: 0x8012b7e0, size: 300, name: world_input_update_with_message_state, hash: f8908535d9022aea}
   - {addr: 0x8012b90c, size: 36, name: world_menu_clear_cursor_positions, hash: 89bec4665c8b1d67}
   - {addr: 0x8012b930, size: 32, name: world_menu_set_cursor_position, hash: 416b862ed2b0acb7}
-  - {addr: 0x8012b950, size: 32, name: world_menu_init_cursor_position, hash: 416b862ed2b0acb7}
+  - {addr: 0x8012b950, size: 32, name: world_menu_init_cursor_position, hash: 416b862ed2b0acb7, source: src/world/world_menu_set_cursor_position.c, source_symbol: world_menu_set_cursor_position}
   - {addr: 0x8012b970, size: 164, name: world_menu_update_wrapped_vertical_selection, hash: dabd7b84a44f30ea}
   - {addr: 0x8012ba14, size: 104, name: world_menu_update_vertical_selection_and_mark_change, hash: 16ceed0b020207ff}
   - {addr: 0x8012ba7c, size: 164, name: world_menu_update_wrapped_horizontal_selection, hash: 566d1897746aad26}
@@ -3127,6 +3127,7 @@ overrides:
   - {function: world_menu_update_icon_cursor_sprites, name: g_menu_input_lock_mode, addr: 0x8015330c}
   - {function: world_menu_update_panel_fade, name: g_battle_menu_panel_fade_intensity, addr: 0x80153348}
   - {function: world_menu_update_panel_fade, name: g_battle_menu_panel_fade_mode, addr: 0x80153344}
+  - {function: world_option_gfx_build_scaled_draw_area_packets, name: g_menu_draw_area_scale_percent, addr: 0x80156d24}
   - {function: world_option_gfx_init_scaled_draw_area_packets, name: g_menu_draw_area_template, addr: 0x80156c8c}
   - {function: world_option_menu_draw_text_columns, name: battle_menu_display_text_entry, addr: 0x800fe774}
   - {function: world_option_menu_draw_text_columns, name: battle_menu_draw_font_digits, addr: 0x800fe014}
@@ -3160,6 +3161,7 @@ overrides:
   - {function: world_option_menu_start_crystal_pickup_threads, name: option_thread_wait_forever, addr: 0x8010226c}
   - {function: world_panel_gfx_build_scaled_draw_area_packets, name: g_menu_draw_area_scale_percent, addr: 0x8018ae74}
   - {function: world_panel_gfx_init_scaled_draw_area_packets, name: g_menu_draw_area_template, addr: 0x8018ae6c}
+  - {function: world_screen_gfx_build_scaled_draw_area_packets, name: g_menu_draw_area_scale_percent, addr: 0x8018a3b4}
   - {function: world_screen_gfx_init_scaled_draw_area_packets, name: g_menu_draw_area_template, addr: 0x8016e44c}
   - {function: world_screen_menu_draw_text_columns, name: battle_menu_display_text_entry, addr: 0x800fe774}
   - {function: world_screen_menu_draw_text_columns, name: battle_menu_draw_font_digits, addr: 0x800fe014}
