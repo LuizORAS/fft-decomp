@@ -2151,7 +2151,7 @@ typedef enum battle_effect_secondary_animation_id {
     BATTLE_EFFECT_SECONDARY_ANIMATION_EQUIP_BREAK = 18, /* abilities 0x8a-0x91 */
     BATTLE_EFFECT_SECONDARY_ANIMATION_TELEPORT = 19,
     BATTLE_EFFECT_SECONDARY_ANIMATION_GOLEM = 20,
-    /* the null handler; g_battle_effect_ending_secondary_function_id is this record's function byte */
+    /* the null handler */
     BATTLE_EFFECT_SECONDARY_ANIMATION_ENDING = 21,
 } battle_effect_secondary_animation_id_e;
 
@@ -2218,7 +2218,6 @@ extern u16 g_battle_effect_arrow_arc_yaw;
 extern DVECTOR g_battle_effect_charge_line_direction_offsets[];
 extern u8 g_battle_effect_charge_line_fade_levels[];
 extern battle_effect_charge_params_t g_battle_effect_charge_line_params[2];
-extern u8 g_battle_effect_ending_secondary_function_id; /* function byte to store; 5 = nothing */
 extern VECTOR g_battle_effect_projectile_delta;
 extern s32 g_battle_effect_projectile_length;
 extern s32 g_battle_effect_projectile_progress;

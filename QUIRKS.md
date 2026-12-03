@@ -1033,20 +1033,6 @@ written that way.
   picks its path by the primitive's code. It stays `void*`, a format
   dispatch: a union of the two primitives would need a cast or a union-typed
   record at each of its 101 calls in the sources.
-- `g_wldcore_sound_quad_command_bytes` (`0x8009ec18`) starts one row before
-  the sound rows, which begin at `0x8009ec1c` for sound id 1: its row 0 is the
-  eighth 32-bit entry of `g_wldcore_tutorial_event_ids`, whose eight entries
-  `wldcore_list_handle_battle_tutorials_input` indexes.
-- `g_battle_effect_ending_secondary_function_id` (`0x801b8530`) is
-  `g_battle_effect_secondary_animations[BATTLE_EFFECT_SECONDARY_ANIMATION_ENDING].function_id`
-  under a second name; the table's own symbol covers the 21 records before
-  it.
-- `g_open_file_openbk_end_sector_offsets` (`0x80073f5c`) is
-  `g_open_file_openbk_start_sector_offsets + 1`: eight sector offsets of
-  OPNBK.BIN under two names, each image ending where the next starts.
-- `g_open_prologue_crossfade_progress` (`0x800854b5`) is
-  `g_open_prologue_crossfade_row_flags[1]`;
-  `open_prologue_prepare_crossfade` clears it through the array.
 
 ## Duplicated code
 

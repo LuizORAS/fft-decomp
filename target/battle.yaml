@@ -2878,7 +2878,6 @@ data:
   - {addr: 0x801b84ac, name: g_battle_effect_secondary_by_charge_animation}
   - {addr: 0x801b84c0, name: g_battle_effect_charge_line_colors}
   - {addr: 0x801b84dc, name: g_battle_effect_secondary_animations}
-  - {addr: 0x801b8530, name: g_battle_effect_ending_secondary_function_id}
   - {addr: 0x801b8534, name: g_battle_effect_model_data_ptrs}
   - {addr: 0x801b8544, name: g_battle_effect_element_masks}
   - {addr: 0x801b8550, name: g_battle_effect_reflect_palette_colors}
