@@ -773,6 +773,22 @@ typedef struct entd_unit_position {
 } entd_unit_position_t;
 typedef char entd_unit_position_size_must_be_2[(sizeof(entd_unit_position_t) == 2) ? 1 : -1];
 
+/* An ENTD unit's AI settings (0x21-0x27). main_unit_calculate_entd_data copies them as one
+ * seven-byte run to battle_stats_t ai_target_x onward, which keeps them in the same order. */
+enum { ENTD_UNIT_AI_BYTE_COUNT = 7 };
+typedef union entd_unit_ai {
+    u8 bytes[ENTD_UNIT_AI_BYTE_COUNT];
+    struct {
+        u8 target_xy[2];       /* 0x00; "stay near" X, Y */
+        u8 flags;              /* 0x02; battle_ai_decision_flags_e; 0x80 = upper level of the stay-near tile */
+        u8 target_unit_id;     /* 0x03; battle_stats_t prioritized_target */
+        u8 targeting_flags_1;  /* 0x04; copied to battle_ai_unit_decision_t +0x06 */
+        u8 targeting_flags_2;  /* 0x05; battle_ai_targeting_flags_2_e (the wiki names 0x04 Conserve CT) */
+        u8 initial_enemy_flag; /* 0x06; wiki: unused */
+    } fields;
+} entd_unit_ai_t;
+typedef char entd_unit_ai_size_must_be_7[(sizeof(entd_unit_ai_t) == ENTD_UNIT_AI_BYTE_COUNT) ? 1 : -1];
+
 enum {
     ENTD_UNITS_PER_ENCOUNTER = 16,
     ENTD_ENCOUNTERS_PER_FILE = 128,
@@ -891,14 +907,7 @@ typedef struct entd_unit {
     u8 war_trophy;           /* 0x1e; main_unit_init_position_and_rewards copies it to the battle unit */
     u8 bonus_money_modifier; /* 0x1f; copied with war_trophy */
     u8 unit_id;              /* 0x20 */
-    /* 0x21-0x27 are copied as seven bytes to battle_stats_t ai_target_x onward
-     * by a loop that indexes ai_target_xy, so nothing names the members after it. */
-    u8 ai_target_xy[2];       /* 0x21; AI "stay near" X, Y */
-    u8 ai_flags;              /* 0x23; battle_ai_decision_flags_e; 0x80 = upper level of the stay-near tile */
-    u8 ai_target_unit_id;     /* 0x24; battle_stats_t prioritized_target */
-    u8 ai_targeting_flags_1;  /* 0x25; copied to battle_ai_unit_decision_t +0x06 */
-    u8 ai_targeting_flags_2;  /* 0x26; battle_ai_targeting_flags_2_e (the wiki names 0x04 Conserve CT) */
-    u8 ai_initial_enemy_flag; /* 0x27; wiki: unused */
+    entd_unit_ai_t ai;       /* 0x21 */
 } entd_unit_t;
 typedef char entd_unit_size_must_be_40[(sizeof(entd_unit_t) == 40) ? 1 : -1];
 

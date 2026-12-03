@@ -304,10 +304,6 @@ An entry an edition changes keeps describing the retail code and ends with
 - `open_movie_init_mdec_stream_state` stores the slice width (24) into the
   global `g_open_movie_mdec_stream_state.output_rect.w`, not through its
   `state` parameter; the one caller passes that global.
-- `main_unit_calculate_entd_data` copies ENTD bytes 0x21-0x27 with one
-  seven-byte loop over the two-byte `ai_target_xy`, so it reads five bytes past
-  it (0x23-0x27: the AI flags, the target unit, the two AI targeting flags and
-  `ai_initial_enemy_flag`).
 - EQUIP never fills the physical accessory evade slot of `equip_unit_data_t`
   (0x48); it stores the accessory's magic evade to 0x52.
 - Event script, both interpreters:
