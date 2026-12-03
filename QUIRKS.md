@@ -1036,39 +1036,57 @@ written that way.
 
 ## Duplicated code
 
-Twins stay separate functions because each lives in its own module or
-translation unit. Share their types and constants through headers.
+Each original routine keeps its own row in `target/`, at its own address.
+Routines that compile from the same text share one source: a routine that
+recurs across EFFECT overlays by its name, the others through a `source:` row
+(with `source_symbol:`, and `overrides` for a name each entry binds to its own
+address) that points at `src/shared/` when several modules compile the text,
+or at the module's own file for a twin in the same module. A binding changes names, not constants, so twins whose
+constants differ stay separate sources and share their types and constants
+through headers.
 
-- EFFECT: 32 groups of byte-identical routines across 110 native files. E005's
-  first routine appears in 17 overlays, and E450/E480 are identical.
-  E336/E461, E230/E481 and E015/E047 differ only in immediates.
-- BATTLE/WORLD pairs: scenario conditionals
-  (`src/shared/script/script_run_scenario_conditions.c`, one source for
-  both), action-slot restrictions, the
-  portrait-flip toggle (instruction `0x37`), staged status, selected-tile data,
-  and the event interpreters.
+- EFFECT: its 110 overlays hold 210 routines compiled from 26 sources, one
+  per routine name. 32 groups of them (127 routines) are byte-identical:
+  E005's first routine appears in 17 overlays, and E450 and E480 hold the
+  same four routines (the files differ). Two pairs stay two sources because
+  their constants differ, shift amounts among them:
+  `effect_update_particle_ribbon_short` and `_long` (E336, E461), and
+  `effect_update_textured_quad_grid_8x8` and `_2x2` (E230, E481).
+- BATTLE/WORLD pairs. One source each: the scenario conditions
+  (`src/shared/script/script_run_scenario_conditions.c`), the action-slot
+  restrictions and the slot selection thread, and the selected-tile data.
+  Separate sources: the portrait-flip toggle (instruction `0x37`) and the
+  four staged-status routines (clear, save, apply, update). The event
+  interpreters stay two: BATTLE's `script_execute_event` is 9,120 bytes and
+  WORLD's `world_script_execute_event` 9,088, under the `_divcheck` profile.
 - `src/wldcore/wldcore_menu_push_fact_detail_level.c` and
   `src/wldcore/wldcore_menu_push_story_event_text_level.c` are one routine at
-  menu levels `0x2f` and `0x1e`; the second reserves 8 unused stack bytes.
+  menu levels `0x2f` and `0x1e`, substituting the entry plus `0x9800` or
+  `0xe800`; the second reserves 8 unused stack bytes. Their constants differ,
+  so they stay two sources.
 - `battle_map_blend_ambient_light_color.c` and
   `battle_map_blend_darkness_color.c` are one 1,032-byte function over
-  different records.
-- `world_gfx_init_scaled_draw_area_packets{,_2,_3,_4}.c` differ only in the
-  eight bytes they install as the second `RECT`.
+  different records, and each sends its own light command
+  (`MAP_LIGHT_COMMAND_SET_AMBIENT_COLOR`, `0x5a`, or
+  `MAP_LIGHT_COMMAND_SET_DARKNESS_COLOR`, `0x63`), so they stay two sources.
+- `src/shared/menu/menu_init_scaled_draw_area_packets.c` compiles at 11
+  entries: BATTLE's, WORLD's four (its copy of BATTLE's and the option,
+  menu-screen and unit-panel copies) and six EVENT overlays'. Each copies its
+  own 8-byte `g_menu_draw_area_template` into the second `RECT`.
 - Routines compiled twice into one module, identical apart from the addresses
-  they jump to, call and load: `script_run_next_event` and
-  `script_run_next_event_unused` (and the WORLD pair);
-  `battle_unit_add_event_offset_by_runtime_id_unused` and
-  `battle_unit_add_event_offset_by_runtime_id`;
+  they jump to, call and load. One source each: `script_run_next_event` and
+  `script_run_next_event_unused` (in BATTLE and WORLD);
+  `battle_unit_add_event_offset_by_runtime_id` and its `_unused` copy;
   `battle_move_set_float_step_delta_center_to_edge` and
-  `battle_move_set_float_step_delta_edge_to_center`, which repeat the
-  `battle_move_set_unit_step_delta_*` pair;
+  `battle_move_set_float_step_delta_edge_to_center`, compiled from the
+  `battle_move_set_unit_step_delta_*` sources;
   `text_advance_cursor_with_backreferences` and
-  `menu_text_advance_cursor_with_backreferences` (and the WORLD pair);
-  `world_menu_set_cursor_position` and `world_menu_init_cursor_position`;
-  WORLD's `world_option_gfx_*` and `world_screen_gfx_*` scaled-draw-area
-  routines and its two thin-window-frame threads. The two copies named unused
-  have no caller.
+  `menu_text_advance_cursor_with_backreferences` (in BATTLE and WORLD); and
+  WORLD's two thin-window-frame threads. Separate sources:
+  `world_menu_set_cursor_position` and `world_menu_init_cursor_position`, and
+  WORLD's `world_option_gfx_build_scaled_draw_area_packets` and
+  `world_screen_gfx_build_scaled_draw_area_packets`. The two copies named
+  unused have no caller.
 - Overlays share load addresses, so an address match is not an identity
   match. Compare bytes: REQUIRE and EQUIP both have code at `0x801c2dcc`, and
   the two routines differ.
