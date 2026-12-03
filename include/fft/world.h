@@ -257,11 +257,11 @@ void world_map_reset_script_light_transform(void);
  * its rect stores, which the target does not do. */
 extern RECT g_world_status_display_image_rects[BATTLE_STATUS_COUNT];
 
-/* Per-byte status removal masks applied while an event stages a unit. */
-extern u8 g_world_status_removal_mask_unstaged[BATTLE_STATUS_BYTE_COUNT];
-
-extern u8 g_world_status_removal_mask_staged[BATTLE_STATUS_BYTE_COUNT];
-extern u8 g_world_status_removal_mask_staged_monster[BATTLE_STATUS_BYTE_COUNT];
+/* WORLD's copy of BATTLE's g_battle_event_status_masks: three eight-byte status removal masks
+ * applied while an event stages a unit, in battle_event_status_mask_set_e order (battle started,
+ * pre-battle, pre-battle monster or undead). The shared unit_save_staged_status_data reads it
+ * under BATTLE's name. */
+extern u8 g_world_event_status_masks[3][8];
 
 /* Thread parameter blocks of the formation status panels (0x8018ba2c, eight
  * 0x14-byte wldcore_menu_status_thread_t records). */

@@ -1078,10 +1078,10 @@ functions:
   - {addr: 0x80148084, size: 512, name: script_face_unit, hash: 390040f4c2819846, source: src/shared/script/script_face_unit.c}
   - {addr: 0x80148284, size: 516, name: script_rotate_unit, hash: 68d1d9ca7a73e6b2, source: src/shared/script/script_rotate_unit.c}
   - {addr: 0x80148488, size: 180, name: battle_status_queue_current_status_graphics, hash: 1f24e21ebfd693db}
-  - {addr: 0x8014853c, size: 68, name: battle_unit_clear_status_staging_data, hash: 46b30317dc3acbf3}
-  - {addr: 0x80148580, size: 808, name: battle_unit_save_staged_status_data, hash: 78be53693ecbd23f}
-  - {addr: 0x801488a8, size: 1072, name: battle_unit_apply_staged_status_data, hash: 793904be68d4a23b}
-  - {addr: 0x80148cd8, size: 432, name: battle_unit_update_staged_status_data, hash: 18a4ccc12e7e8be1}
+  - {addr: 0x8014853c, size: 68, name: battle_unit_clear_status_staging_data, hash: 46b30317dc3acbf3, source: src/shared/unit/unit_clear_status_staging_data.c, source_symbol: unit_clear_status_staging_data}
+  - {addr: 0x80148580, size: 808, name: battle_unit_save_staged_status_data, hash: 78be53693ecbd23f, source: src/shared/unit/unit_save_staged_status_data.c, source_symbol: unit_save_staged_status_data}
+  - {addr: 0x801488a8, size: 1072, name: battle_unit_apply_staged_status_data, hash: 793904be68d4a23b, source: src/shared/unit/unit_apply_staged_status_data.c, source_symbol: unit_apply_staged_status_data}
+  - {addr: 0x80148cd8, size: 432, name: battle_unit_update_staged_status_data, hash: 18a4ccc12e7e8be1, source: src/shared/unit/unit_update_staged_status_data.c, source_symbol: unit_update_staged_status_data}
   - {addr: 0x80148e88, size: 632, name: script_inflict_status_thread, hash: 61d3e9fb6f1a31dc, source: src/shared/script/script_inflict_status_thread.c}
   - {addr: 0x80149100, size: 216, name: status_inflict_by_entd_unit_id, hash: 5219ad791988f213}
   - {addr: 0x801491d8, size: 448, name: script_change_stats, hash: 0f552e12e60b18e2, source: src/shared/script/script_change_stats.c}
@@ -1095,7 +1095,7 @@ functions:
   - {addr: 0x801498fc, size: 176, name: script_wait_rotate_event_instruction, hash: 3ddb2ca1554cefe8, source: src/shared/script/script_wait_rotate_event_instruction.c}
   - {addr: 0x801499ac, size: 168, name: sound_run_background_sfx_thread, hash: 5840248306ebcf8a, source: src/shared/sound/sound_run_background_sfx_thread.c}
   - {addr: 0x80149a54, size: 228, name: sound_run_background_fade_thread, hash: d2b85b17ab3025e0, source: src/shared/sound/sound_run_background_fade_thread.c}
-  - {addr: 0x80149b38, size: 172, name: battle_script_toggle_message_portrait_flip, hash: 6ddcfa9027a7d71d}
+  - {addr: 0x80149b38, size: 172, name: battle_script_toggle_message_portrait_flip, hash: 6ddcfa9027a7d71d, source: src/shared/script/script_toggle_message_portrait_flip.c, source_symbol: script_toggle_message_portrait_flip}
   - {addr: 0x80149be4, size: 8, name: battle_script_opcode_74_event_instruction, hash: 6d64edf91449c1b1}
   - {addr: 0x80149bec, size: 92, name: battle_thread_resolve_id, hash: 17686d1630cf7426}
   - {addr: 0x80149c48, size: 116, name: battle_thread_resolve_id_after_current, hash: 4f46f5d743b32d8e}

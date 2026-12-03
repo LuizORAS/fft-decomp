@@ -1027,6 +1027,7 @@ void script_load_event(s32 id);
 
 /* Read and write unaligned little-endian signed 16-bit operands. */
 s16 script_load_halfword(const void* source);
+void script_toggle_message_portrait_flip(const u8* parameters);
 
 s32 script_load_next_event(void);
 void script_march_units(const event_march_parameters_t* parameters);

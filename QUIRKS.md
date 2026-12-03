@@ -18,9 +18,8 @@ An entry an edition changes keeps describing the retail code and ends with
 - `script_focus_speed` accumulates into an uninitialized `$s6`: the event
   dispatcher leaves `operand_3` there, while camera fusion leaves its key count.
   Those caller values affect the camera duration.
-- `src/battle/battle_script_toggle_message_portrait_flip.c`,
-  `src/world/world_script_toggle_message_portrait_flip.c`: the record index is never
-  assigned; all six passes use whatever `$s0` held. Keep the local
+- `src/shared/script/script_toggle_message_portrait_flip.c` (BATTLE and WORLD): the
+  record index is never assigned; all six passes use whatever `$s0` held. Keep the local
   uninitialized.
 - `src/wldcore/wldcore_calendar_advance_days.c`: an event's date advance keeps the
   elapsed days of an active proposition that does not finish within it, so those days
@@ -1054,9 +1053,9 @@ through headers.
   `effect_update_textured_quad_grid_8x8` and `_2x2` (E230, E481).
 - BATTLE/WORLD pairs. One source each: the scenario conditions
   (`src/shared/script/script_run_scenario_conditions.c`), the action-slot
-  restrictions and the slot selection thread, and the selected-tile data.
-  Separate sources: the portrait-flip toggle (instruction `0x37`) and the
-  four staged-status routines (clear, save, apply, update). The event
+  restrictions and the slot selection thread, the selected-tile data, the
+  portrait-flip toggle (instruction `0x37`) and the four staged-status
+  routines (`src/shared/unit/`: clear, save, apply, update). The event
   interpreters stay two: BATTLE's `script_execute_event` is 9,120 bytes and
   WORLD's `world_script_execute_event` 9,088, under the `_divcheck` profile.
 - `src/wldcore/wldcore_menu_push_fact_detail_level.c` and

@@ -1191,6 +1191,10 @@ battle_stats_t* battle_unit_get_existing_pointer(u32 battle_id);
 battle_stats_t* battle_unit_get_stats_from_battle_id(u32 battle_id);
 void unit_increase_blue_team_brave_by_10(void);
 s32 unit_has_any_current_status(s32 battle_id);
+void unit_clear_status_staging_data(void);
+s32 unit_save_staged_status_data(s32 battle_id);
+void unit_apply_staged_status_data(s32 battle_id, s32 runtime_id);
+void unit_update_staged_status_data(u16 unit_id, u16 restore);
 
 /* The units the screen lists (bunit_unit_t, built from BATTLE's units), the shown and reorderable
  * index lists and their sort, and the stat values the grid's row callbacks return. */

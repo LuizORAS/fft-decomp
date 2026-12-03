@@ -7,8 +7,9 @@
  * has bit 0x8000: restore its saved statuses, counts, HP, team and death counter, queue the graphics
  * of what the event added or removed, then apply the exit mode that the Inflict Status command left
  * (1 revive at 1 HP with Critical, 2 Crystal, 3 Poison) through battle_status_resolve_unit_changes,
- * restore the charged CT and refresh the graphics. State 2 marks the unit done. */
-void battle_unit_apply_staged_status_data(s32 battle_id, s32 runtime_id) {
+ * restore the charged CT and refresh the graphics. State 2 marks the unit done. BATTLE and WORLD
+ * compile this text. */
+void unit_apply_staged_status_data(s32 battle_id, s32 runtime_id) {
     battle_stats_t* unit;
     s32 i;
     s32 byte_index;
