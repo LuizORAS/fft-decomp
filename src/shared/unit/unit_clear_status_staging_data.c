@@ -1,7 +1,8 @@
 #include "fft/battle_unit.h"
 
 /* Clear every unit slot's event staging state and exit mode (g_battle_unit_status_staging_data); the
- * event interpreter calls it at the start of an event. BATTLE and WORLD compile this text. */
+ * event interpreter calls it once on entry, and a chained event (`goto restart_*`) does not clear it
+ * again. BATTLE and WORLD compile this text. */
 void unit_clear_status_staging_data(void) {
     s32 i;
 

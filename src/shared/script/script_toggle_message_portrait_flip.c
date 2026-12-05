@@ -7,7 +7,7 @@
  * and WORLD compile this text.
  *
  * record_index is never assigned: the target indexes with whatever $s0 holds on entry and tests that
- * one record six times. */
+ * one record six times; when it matches, the six toggles cancel and bit 0 ends as it was. */
 void script_toggle_message_portrait_flip(const u8* parameters) {
     s32 record_index;
     s32 i;

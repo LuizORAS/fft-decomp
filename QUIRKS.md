@@ -20,7 +20,9 @@ An entry an edition changes keeps describing the retail code and ends with
   Those caller values affect the camera duration.
 - `src/shared/script/script_toggle_message_portrait_flip.c` (BATTLE and WORLD): the
   record index is never assigned; all six passes use whatever `$s0` held. Keep the local
-  uninitialized.
+  uninitialized. When that record matches, the six passes toggle bit 0 of
+  `portrait_flipped` six times and leave it as it was, so the instruction never flips the
+  portrait.
 - `src/wldcore/wldcore_calendar_advance_days.c`: an event's date advance keeps the
   elapsed days of an active proposition that does not finish within it, so those days
   never count toward it (the daily advance counts each one). It also misses a
@@ -1042,8 +1044,9 @@ through headers.
 
 - EFFECT: its 110 overlays hold 210 routines compiled from 26 sources, one
   per routine name. 32 groups of them (127 routines) are byte-identical:
-  E005's first routine appears in 17 overlays, and E450 and E480 hold the
-  same four routines (the files differ). Two pairs stay two sources because
+  E005's one routine, `effect_update_ring_stack_mesh`, is byte-identical in
+  17 of the 31 overlays that hold a routine of that name, and E450 and E480
+  hold the same four routines (the files differ). Two pairs stay two sources because
   their constants differ, shift amounts among them:
   `effect_update_particle_ribbon_short` and `_long` (E336, E461), and
   `effect_update_textured_quad_grid_8x8` and `_2x2` (E230, E481).
@@ -1052,8 +1055,9 @@ through headers.
   restrictions and the slot selection thread, the selected-tile data, the
   portrait-flip toggle (instruction `0x37`) and the four staged-status
   routines (`src/shared/unit/`: clear, save, apply, update). The event
-  interpreters stay two: BATTLE's `script_execute_event` is 9,120 bytes and
-  WORLD's `world_script_execute_event` 9,088, under the `_divcheck` profile.
+  interpreters stay two: BATTLE's `script_execute_event` is 9,120 bytes under
+  the module profile, and WORLD's `world_script_execute_event` is 9,088 under
+  the `_divcheck` profile.
 - `src/wldcore/wldcore_menu_push_fact_detail_level.c` and
   `src/wldcore/wldcore_menu_push_story_event_text_level.c` are one routine at
   menu levels `0x2f` and `0x1e`, substituting the entry plus `0x9800` or

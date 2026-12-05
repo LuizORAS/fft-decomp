@@ -514,7 +514,8 @@ typedef struct battle_menu_unit_status_record {
     union {
         s16 projected_display_value; /* the billboards: the projected action value, which BATTLE writes */
         s16 battle_id;               /* EQUIP's unit records */
-        s16 formation_index;         /* BUNIT's unit records */
+        s16 formation_index;         /* BUNIT's unit records; sort key 0 reads it through
+                                        g_bunit_unit_sort_field_indices */
     } screen;                        /* 0x1e: each screen's own value */
     u16 projected_hit_percent; /* 0x20; the billboards, written by BATTLE; unused in the EQUIP and BUNIT records */
 } battle_menu_unit_status_record_t;
