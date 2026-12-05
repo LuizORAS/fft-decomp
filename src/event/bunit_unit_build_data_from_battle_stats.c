@@ -24,38 +24,43 @@ void bunit_unit_build_data_from_battle_stats(const battle_stats_t* unit, bunit_u
     u32 other;
 
     memset(record, 0, sizeof(bunit_unit_t));
-    record->level = unit->level <= UNIT_LEVEL_MAX ? unit->level : UNIT_LEVEL_MAX;
+    record->status.level = unit->level <= UNIT_LEVEL_MAX ? unit->level : UNIT_LEVEL_MAX;
     if (unit->initial_team_flags & BATTLE_TEAM_MASK) {
-        record->team_kind = 1;
+        record->status.team_kind = 1;
     }
     if (!(unit->initial_team_flags & BATTLE_TEAM_OR_PLAYER_CONTROL_MASK)) {
-        record->team_kind = 2;
+        record->status.team_kind = 2;
     }
     if (unit->auto_battle_setting != BATTLE_AUTO_BATTLE_MANUAL) {
-        record->team_kind = 3;
+        record->status.team_kind = 3;
     }
     i = battle_turn_find_unit_in_at_list(unit);
     list_index = -1;
     if (i >= 0) {
         list_index = i + 1;
     }
-    record->list_index = list_index;
-    record->experience = unit->experience < UNIT_LEVEL_UP_EXPERIENCE ? unit->experience : UNIT_LEVEL_EXPERIENCE_MAX;
-    record->entd_slot = unit->entd_slot;
-    record->gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_HP].value = unit->hp <= MAX_HP_MP_CAP ? unit->hp : MAX_HP_MP_CAP;
-    record->gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_HP].max = unit->max_hp <= MAX_HP_MP_CAP ? unit->max_hp : MAX_HP_MP_CAP;
-    record->gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_MP].value = unit->mp <= MAX_HP_MP_CAP ? unit->mp : MAX_HP_MP_CAP;
-    record->gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_MP].max = unit->max_mp <= MAX_HP_MP_CAP ? unit->max_mp : MAX_HP_MP_CAP;
+    record->status.list_index = list_index;
+    record->status.experience
+        = unit->experience < UNIT_LEVEL_UP_EXPERIENCE ? unit->experience : UNIT_LEVEL_EXPERIENCE_MAX;
+    record->status.unit_index = unit->entd_slot;
+    record->status.gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_HP].value
+        = unit->hp <= MAX_HP_MP_CAP ? unit->hp : MAX_HP_MP_CAP;
+    record->status.gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_HP].max
+        = unit->max_hp <= MAX_HP_MP_CAP ? unit->max_hp : MAX_HP_MP_CAP;
+    record->status.gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_MP].value
+        = unit->mp <= MAX_HP_MP_CAP ? unit->mp : MAX_HP_MP_CAP;
+    record->status.gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_MP].max
+        = unit->max_mp <= MAX_HP_MP_CAP ? unit->max_mp : MAX_HP_MP_CAP;
     value = UNIT_TURN_CT_THRESHOLD;
     if (unit->has_turn != 1) {
         value = unit->ct;
     }
-    record->gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_CT].value = value;
+    record->status.gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_CT].value = value;
     if (value > UNIT_TURN_CT_THRESHOLD) {
-        record->gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_CT].value = UNIT_TURN_CT_THRESHOLD;
+        record->status.gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_CT].value = UNIT_TURN_CT_THRESHOLD;
     }
-    record->gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_CT].max = UNIT_TURN_CT_THRESHOLD;
-    record->formation_index = unit->formation_index;
+    record->status.gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_CT].max = UNIT_TURN_CT_THRESHOLD;
+    record->status.screen.formation_index = unit->formation_index;
     record->name_index = unit->entd_slot;
     record->job_id = unit->job_id;
     record->brave = unit->brave;
@@ -135,7 +140,8 @@ void bunit_unit_build_data_from_battle_stats(const battle_stats_t* unit, bunit_u
         record->equipment, unit->ability_flags.support[2] & BATTLE_SUPPORT_SET_3_TWO_HANDS);
     record->gender_flags = unit->unit_flags;
     record->character_identity = unit->character_identity;
-    if (job_is_special_monster(unit->job_id) != 0 || record->uses_monster_skillset != 0 || record->team_kind == 1) {
+    if (job_is_special_monster(unit->job_id) != 0 || record->uses_monster_skillset != 0
+        || record->status.team_kind == 1) {
         bcopy(unit->career.unlocked_jobs, record->unlocked_jobs, sizeof(record->unlocked_jobs));
     } else {
         i = main_job_calculate_unlocked(unit->career.job_levels, unit->unit_flags & UNIT_FLAG_MALE);

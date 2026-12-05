@@ -27,7 +27,7 @@ The [[AI]] page explains the whole decision. Each lever sits in one place:
 | Where a unit moves: destinations, distance limits, the 3-tile floor for ranged units, the 1-in-7 halving | [[battle_ai_build_movement_scenarios]], [[battle_ai_build_targeted_movement]], [[battle_ai_select_destination]] and its two wrappers |
 | How standing on a tile is judged, and how nearby enemies weigh | [[battle_ai_score_reachable_tiles]], [[battle_ai_fill_foe_proximity_grid]] |
 | Who counts as a threat, and who can be targeted | [[battle_ai_should_exclude_from_imminent_enemies]], [[battle_ai_is_unit_untargetable]], [[battle_ai_is_unit_out_of_play]] |
-| A scenario unit's mode, focus unit and stay-near tile | its ENTD record ([[entd_unit_t]] `ai_flags`, `ai_target_unit_id`, `ai_target_xy`, `ai_flags_2`, disc data), read by [[battle_ai_init_unit_abilities]] |
+| A scenario unit's mode, focus unit and stay-near tile | its ENTD record ([[entd_unit_t]] `ai`: `flags`, `target_unit_id`, `target_xy`, `targeting_flags_2`, disc data), which [[main_unit_calculate_entd_data]] copies to the battle unit, read by [[battle_ai_init_unit_abilities]] |
 | The default target, the 45/128 HP retreat and the switch to Save fading life | [[battle_ai_init_target_consideration]] |
 | When a Frog, Critical or Don't Act unit runs | [[battle_ai_select_action]], [[battle_ai_update_team_targeting_flags]] |
 | What each Auto-Battle mode does | [[battle_ai_select_auto_battle_action]], [[battle_ai_select_fight_for_life_action]], [[battle_ai_select_protect_allies_action]], [[battle_ai_select_save_fading_life_action]], [[battle_ai_select_retreat_action]] |

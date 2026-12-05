@@ -15,7 +15,7 @@ void equip_unit_commit_loadout_to_battle_stats(void) {
     s32 mp;
     s32 max;
 
-    unit_id = g_equip_unit_data[0]->battle_id;
+    unit_id = g_equip_unit_data[0]->status.screen.battle_id;
     stats = battle_unit_get_stats_from_battle_id(unit_id);
     item_id = g_equip_unit_data[0]->equipment[EQUIP_SLOT_RIGHT_HAND];
     stats->equipment[UNIT_EQUIPMENT_SLOT_RIGHT_HAND_WEAPON] = ITEM_ID_NONE;
@@ -63,8 +63,8 @@ void equip_unit_commit_loadout_to_battle_stats(void) {
     stats->equipment_stats[BATTLE_UNIT_EQUIPMENT_STAT_LEFT_WEAPON_POWER] = bonuses.state.left_weapon_power;
     stats->equipment_stats[BATTLE_UNIT_EQUIPMENT_STAT_RIGHT_WEAPON_EVADE] = bonuses.state.right_weapon_evade;
     stats->equipment_stats[BATTLE_UNIT_EQUIPMENT_STAT_LEFT_WEAPON_EVADE] = bonuses.state.left_weapon_evade;
-    saved = g_equip_unit_data[0]->unit_count;
+    saved = g_equip_unit_data[0]->status.unit_count;
     equip_unit_build_data_from_battle_stats(stats, g_equip_unit_data[0]);
-    g_equip_unit_data[0]->unit_count = saved;
-    g_equip_unit_data[0]->battle_id = unit_id;
+    g_equip_unit_data[0]->status.unit_count = saved;
+    g_equip_unit_data[0]->status.screen.battle_id = unit_id;
 }

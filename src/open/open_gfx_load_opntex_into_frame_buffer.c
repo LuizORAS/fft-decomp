@@ -6,8 +6,8 @@
  *
  * The second 32-bit value holds the flags, and each block is a TIM block: its byte length (itself included), the
  * VRAM position packed as y << 16 | x, the size packed as h << 16 | w, then the pixel data. The CLUT
- * rectangle is flattened to one row of w * h entries. Type debt (QUIRKS.md): callers pass the
- * OPNTEX bytes (u8*), read here as 32-bit values. */
+ * rectangle is flattened to one row of w * h entries. Callers pass a file loaded at
+ * g_open_file_destination or one frame inside g_open_gfx_opntex_data. */
 void open_gfx_load_opntex_into_frame_buffer(u32* tim) {
     RECT rect;
     s32 offset;

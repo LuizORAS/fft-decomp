@@ -18,10 +18,11 @@ An entry an edition changes keeps describing the retail code and ends with
 - `script_focus_speed` accumulates into an uninitialized `$s6`: the event
   dispatcher leaves `operand_3` there, while camera fusion leaves its key count.
   Those caller values affect the camera duration.
-- `src/battle/battle_script_toggle_message_portrait_flip.c`,
-  `src/world/world_script_toggle_message_portrait_flip.c`: the record index is never
-  assigned; all six passes use whatever `$s0` held. Keep the local
-  uninitialized.
+- `src/shared/script/script_toggle_message_portrait_flip.c` (BATTLE and WORLD): the
+  record index is never assigned; all six passes use whatever `$s0` held. Keep the local
+  uninitialized. When that record matches, the six passes toggle bit 0 of
+  `portrait_flipped` six times and leave it as it was, so the instruction never flips the
+  portrait.
 - `src/wldcore/wldcore_calendar_advance_days.c`: an event's date advance keeps the
   elapsed days of an active proposition that does not finish within it, so those days
   never count toward it (the daily advance counts each one). It also misses a
@@ -305,10 +306,6 @@ An entry an edition changes keeps describing the retail code and ends with
 - `open_movie_init_mdec_stream_state` stores the slice width (24) into the
   global `g_open_movie_mdec_stream_state.output_rect.w`, not through its
   `state` parameter; the one caller passes that global.
-- `main_unit_calculate_entd_data` copies ENTD bytes 0x21-0x27 with one
-  seven-byte loop over the two-byte `ai_target_xy`, so it reads five bytes past
-  it (0x23-0x27: the AI flags, the target unit, the two AI targeting flags and
-  `ai_initial_enemy_flag`).
 - EQUIP never fills the physical accessory evade slot of `equip_unit_data_t`
   (0x48); it stores the accessory's magic evade to 0x52.
 - Event script, both interpreters:
@@ -1016,85 +1013,81 @@ written that way.
 
 ## Declaration leads
 
-- The unit status record (`battle_menu_unit_status_record_t`, `include/fft/menu.h`)
-  is laid out again by the heads of `equip_unit_data_t` and `bunit_unit_t`,
-  which hold other fields at 0x1e and 0x20, and by HELPMENU's raw
-  `g_helpmenu_active_banner`.
-- `jobstts_gfx_context_t` (`include/fft/event_jobstts.h`, 244 bytes) follows the
-  pool layout of `bunit_menu_gfx_context_t` (`include/fft/gfx.h`, 236 bytes, shared
-  by BUNIT, EQUIP and WORLD) through `0x5c` under other pool names, but has no
-  draw-mode pool pointer at `0x60`.
-- WLDCORE's `g_wldcore_calendar_zodiac_start_dates` (`include/fft/wldcore.h`) holds `calendar_date_t` records; OPEN's `g_open_birthday_zodiac_start_dates` is the same `{month, day}` table as a flat `[24]` of bytes, because the `[12][2]` spelling changes its
-  reader's code.
-- The movement step byte is one bit-field record (`battle_move_step_t`) in
-  three places: the path elements (`battle_unit_t.path`),
-  `battle_unit_t.current_path_step` and the working global
-  `g_battle_move_step_value`.
+- WLDCORE's `g_wldcore_calendar_zodiac_start_dates` (`include/fft/wldcore.h`)
+  holds `calendar_date_t` records; OPEN's `g_open_birthday_zodiac_start_dates`
+  is the same `{month, day}` table as a flat `[24]` of bytes.
+  `open_birthday_to_zodiac_date` keeps the table and its day column (the table
+  plus 1) in registers and reads a month one byte before its day, which the
+  flat `[i * 2]`/`[i * 2 + 1]` indexing compiles to and none of the four other
+  spellings measured does: `calendar_date_t[12]` or `[12][2]` makes the routine
+  332 bytes instead of 300, and a pointer to the table or to a record gives
+  other code.
 - `g_main_item_location_flags` (`0x80059414`): only the first 64 bytes (512
   Move-Find bits) are proven; the next 64-byte block is saved with it but has no
   known meaning.
 - `gfx_init_image_loading` takes a `void*` primitive that is either a
-  `POLY_FT4` or a `SPRT` (code `0x64`, whose `w`/`h` overlap `x1`/`y1`). A
-  typed version needs a primitive union or separate SPRT/POLY_FT4 paths.
-- `void*` parameters whose callers pass another view of the data:
-  `battle_gfx_set_draw_mode_from_origin` (a window record for its `mode0`
-  `DR_MODE`), `battle_map_store_selected_tile_coordinates` (an `s16[3]` as an
-  `SVECTOR`; only three 16-bit values are written), `open_gfx_load_opntex_into_frame_buffer`
-  (OPNTEX bytes read as words), `world_menu_build_sprite_page` and its BATTLE
-  twin (a `RECT` as an image location), `world_menu_init_and_load_scrollable_list`
-  (menu scripts as a list record) and
-  `world_menu_run_script_with_palette_mode` (display scripts declared as
-  `u8[]`, `s16[]` or `world_menu_window_command_t`).
-- `g_wldcore_sound_quad_command_bytes` (`0x8009ec18`) starts one row before
-  the sound rows, which begin at `0x8009ec1c` for sound id 1: its row 0 is the
-  eighth 32-bit entry of `g_wldcore_tutorial_event_ids`, whose eight entries
-  `wldcore_list_handle_battle_tutorials_input` indexes.
-- `g_battle_effect_ending_secondary_function_id` (`0x801b8530`) is
-  `g_battle_effect_secondary_animations[BATTLE_EFFECT_SECONDARY_ANIMATION_ENDING].function_id`
-  under a second name; the table's own symbol covers the 21 records before
-  it.
-- `g_open_file_openbk_end_sector_offsets` (`0x80073f5c`) is
-  `g_open_file_openbk_start_sector_offsets + 1`: eight sector offsets of
-  OPNBK.BIN under two names, each image ending where the next starts.
-- `g_open_prologue_crossfade_progress` (`0x800854b5`) is
-  `g_open_prologue_crossfade_row_flags[1]`;
-  `open_prologue_prepare_crossfade` clears it through the array.
+  `POLY_FT4` or a `SPRT` (code `0x64`, whose `w`/`h` overlap `x1`/`y1`) and
+  picks its path by the primitive's code. It stays `void*`, a format
+  dispatch: a union of the two primitives would need a cast or a union-typed
+  record at each of its 101 calls in the sources.
 
 ## Duplicated code
 
-Twins stay separate functions because each lives in its own module or
-translation unit. Share their types and constants through headers.
+Each original routine keeps its own row in `target/`, at its own address.
+Routines that compile from the same text share one source: a routine that
+recurs across EFFECT overlays by its name, the others through a `source:` row
+(with `source_symbol:`, and `overrides` for a name each entry binds to its own
+address) that points at `src/shared/` when several modules compile the text,
+or at the module's own file for a twin in the same module. A binding changes names, not constants, so twins whose
+constants differ stay separate sources and share their types and constants
+through headers.
 
-- EFFECT: 32 groups of byte-identical routines across 110 native files. E005's
-  first routine appears in 17 overlays, and E450/E480 are identical.
-  E336/E461, E230/E481 and E015/E047 differ only in immediates.
-- BATTLE/WORLD pairs: scenario conditionals
-  (`src/shared/script/script_run_scenario_conditions.c`, one source for
-  both), action-slot restrictions, the
-  portrait-flip toggle (instruction `0x37`), staged status, selected-tile data,
-  and the event interpreters.
+- EFFECT: its 110 overlays hold 210 routines compiled from 26 sources, one
+  per routine name. 32 groups of them (127 routines) are byte-identical:
+  E005's one routine, `effect_update_ring_stack_mesh`, is byte-identical in
+  17 of the 31 overlays that hold a routine of that name, and E450 and E480
+  hold the same four routines (the files differ). Two pairs stay two sources because
+  their constants differ, shift amounts among them:
+  `effect_update_particle_ribbon_short` and `_long` (E336, E461), and
+  `effect_update_textured_quad_grid_8x8` and `_2x2` (E230, E481).
+- BATTLE/WORLD pairs. One source each: the scenario conditions
+  (`src/shared/script/script_run_scenario_conditions.c`), the action-slot
+  restrictions and the slot selection thread, the selected-tile data, the
+  portrait-flip toggle (instruction `0x37`) and the four staged-status
+  routines (`src/shared/unit/`: clear, save, apply, update). The event
+  interpreters stay two: BATTLE's `script_execute_event` is 9,120 bytes under
+  the module profile, and WORLD's `world_script_execute_event` is 9,088 under
+  the `_divcheck` profile.
 - `src/wldcore/wldcore_menu_push_fact_detail_level.c` and
   `src/wldcore/wldcore_menu_push_story_event_text_level.c` are one routine at
-  menu levels `0x2f` and `0x1e`; the second reserves 8 unused stack bytes.
+  menu levels `0x2f` and `0x1e`, substituting the entry plus `0x9800` or
+  `0xe800`; the second reserves 8 unused stack bytes. Their constants differ,
+  so they stay two sources.
 - `battle_map_blend_ambient_light_color.c` and
   `battle_map_blend_darkness_color.c` are one 1,032-byte function over
-  different records.
-- `world_gfx_init_scaled_draw_area_packets{,_2,_3,_4}.c` differ only in the
-  eight bytes they install as the second `RECT`.
+  different records, and each sends its own light command
+  (`MAP_LIGHT_COMMAND_SET_AMBIENT_COLOR`, `0x5a`, or
+  `MAP_LIGHT_COMMAND_SET_DARKNESS_COLOR`, `0x63`), so they stay two sources.
+- `src/shared/menu/menu_init_scaled_draw_area_packets.c` compiles at 11
+  entries: BATTLE's, WORLD's four (its copy of BATTLE's and the option,
+  menu-screen and unit-panel copies) and six EVENT overlays'. Each copies its
+  own 8-byte `g_menu_draw_area_template` into the second `RECT`.
 - Routines compiled twice into one module, identical apart from the addresses
-  they jump to, call and load: `script_run_next_event` and
-  `script_run_next_event_unused` (and the WORLD pair);
-  `battle_unit_add_event_offset_by_runtime_id_unused` and
-  `battle_unit_add_event_offset_by_runtime_id`;
+  they jump to, call and load. One source each: `script_run_next_event` and
+  `script_run_next_event_unused` (in BATTLE and WORLD);
+  `battle_unit_add_event_offset_by_runtime_id` and its `_unused` copy;
   `battle_move_set_float_step_delta_center_to_edge` and
-  `battle_move_set_float_step_delta_edge_to_center`, which repeat the
-  `battle_move_set_unit_step_delta_*` pair;
+  `battle_move_set_float_step_delta_edge_to_center`, compiled from the
+  `battle_move_set_unit_step_delta_*` sources;
   `text_advance_cursor_with_backreferences` and
-  `menu_text_advance_cursor_with_backreferences` (and the WORLD pair);
-  `world_menu_set_cursor_position` and `world_menu_init_cursor_position`;
-  WORLD's `world_option_gfx_*` and `world_screen_gfx_*` scaled-draw-area
-  routines and its two thin-window-frame threads. The two copies named unused
-  have no caller.
+  `menu_text_advance_cursor_with_backreferences` (in BATTLE and WORLD);
+  WORLD's two thin-window-frame threads; and `world_menu_set_cursor_position`
+  and `world_menu_init_cursor_position`. WORLD's
+  `world_option_gfx_build_scaled_draw_area_packets` and
+  `world_screen_gfx_build_scaled_draw_area_packets` compile from
+  `src/shared/menu/menu_build_scaled_draw_area_packets.c`, as its unit panels'
+  copy does, each reading its own percentage table. The two copies named
+  unused have no caller.
 - Overlays share load addresses, so an address match is not an identity
   match. Compare bytes: REQUIRE and EQUIP both have code at `0x801c2dcc`, and
   the two routines differ.

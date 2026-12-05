@@ -406,9 +406,10 @@ typedef struct wldcore_audio_queue {
 } wldcore_audio_queue_t;
 typedef char wldcore_audio_queue_size_must_be_160[sizeof(wldcore_audio_queue_t) == 160 ? 1 : -1];
 
-/* Rows of four sound numbers in the WLDCORE sound bank (id 0xE1), indexed by
- * a sound id from 1. Row 0 is not a sound row: 0x8009ec18 holds the eighth
- * 32-bit value of g_wldcore_tutorial_event_ids (0x1a8). */
+/* Rows of four sound numbers in the WLDCORE sound bank (id 0xE1); sound id 1
+ * is row 0. Sound novel opcode 44 passes its operand without testing for 0, and
+ * id 0 would read the four bytes before the table: the last entry of
+ * g_wldcore_tutorial_event_ids (0x1a8). */
 extern u8 g_wldcore_sound_quad_command_bytes[][4];
 
 extern s32 g_wldcore_sound_novel_script_sector_offsets[];

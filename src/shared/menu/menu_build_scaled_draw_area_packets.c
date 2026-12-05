@@ -18,8 +18,9 @@
  * rectangle is the frame buffer's own area. With `lower_half` zero both are
  * placed in the buffer at y 0xF0.
  *
- * Several modules compile this text, WORLD's unit panels among them
- * (world_panel_gfx_build_scaled_draw_area_packets, as BUNIT and EQUIP do), and one copy is never
+ * Several modules compile this text. WORLD compiles it three times: its unit panels'
+ * world_panel_gfx_build_scaled_draw_area_packets (as BUNIT and EQUIP do) and the option and
+ * menu-screen copies, each with its own percentage table. Those two and OPTION's copy are never
  * referenced (QUIRKS.md). Callers pass different thread records, of which only the 16-bit values at
  * offsets 0 and 4 are read; copying the view into a local reorders the prologue's saved-register
  * moves.

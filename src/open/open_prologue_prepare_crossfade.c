@@ -10,8 +10,7 @@
  * new image into g_open_work_buffer_0 (the crossfade's source) and copies the
  * 210x180 picture on screen out of the frame image into g_open_work_buffer_1,
  * packed 210 pixels per row. It clears the per-row fade steps, the running flag
- * (row_flags[0]) and the progress row (row_flags[1], the same byte as
- * g_open_prologue_crossfade_progress); image operation 0x20 of a later prologue
+ * (row_flags[0]) and the progress row (row_flags[1]); image operation 0x20 of a later prologue
  * page waits for the read and sets the running flag. */
 void open_prologue_prepare_crossfade(s32 file_index) {
     u16* copy_source;

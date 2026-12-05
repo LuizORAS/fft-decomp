@@ -127,18 +127,13 @@ extern point16_t g_equip_slot_marker_rect;
 /* EQUIP.OUT's 0x7A-byte unit preview, built from battle_stats_t by
  * equip_unit_build_data_from_battle_stats (0x801C6920). Field names follow
  * the battle_stats_t source; evasion_N maps to the corresponding
- * battle_stats_t equipment-stat slot. The
- * first 0x1E bytes share the unit-status-billboard layout. */
+ * battle_stats_t equipment-stat slot. */
 typedef struct equip_unit_data {
-    s16 level;      /* 0x00; capped at 99 */
-    s16 team_kind;  /* 0x02; 1 enemy, 2 neutral */
-    s16 list_index; /* 0x04; AT-list lookup + 1, or -1 */
-    s16 unit_count; /* 0x06; units still present, set by equip_unit_load_data_from_battle_stats */
-    s16 experience; /* 0x08; capped at 99 */
-    s16 unit_index; /* 0x0a; battle_stats_t.entd_slot */
-    battle_menu_unit_status_gauge_t gauges[3];  /* 0x0c; HP, MP and CT */
-    s16 battle_id;                              /* 0x1e */
-    s16 _unused_20;                             /* 0x20 */
+    /* 0x00; equip_unit_load_selected_data copies it to the selected unit's billboard. Level and
+     * experience are capped at 99, list_index is the AT-list position + 1 (or -1), unit_index the unit's
+     * battle_stats_t.entd_slot, unit_count the units still on the field, eggs included
+     * (equip_unit_load_data_from_battle_stats), and screen.battle_id the unit's battle id. */
+    battle_menu_unit_status_record_t status;
     world_menu_unit_status_identity_t identity; /* 0x22 */
     s16 move;                                   /* 0x30 */
     s16 speed;                                  /* 0x32 */

@@ -33,7 +33,7 @@ void jobstts_gfx_init_contexts(jobstts_gfx_context_t* base, u32* otag, POLY_F3* 
         context->poly_gt3 = poly_gt3 + g_jobstts_gfx_poly_gt3_capacity * index;
         context->poly_g4 = poly_g4 + g_jobstts_gfx_poly_g4_capacity * index;
         context->poly_gt4 = poly_gt4 + g_jobstts_gfx_poly_gt4_capacity * index;
-        context->line_f2 = line_f2 + g_jobstts_gfx_line_f2_capacity * index;
+        context->lines = line_f2 + g_jobstts_gfx_line_f2_capacity * index;
         context->line_f3 = line_f3 + g_jobstts_gfx_line_f3_capacity * index;
         context->line_f4 = line_f4 + g_jobstts_gfx_line_f4_capacity * index;
         context->line_g2 = line_g2 + g_jobstts_gfx_line_g2_capacity * index;
@@ -46,7 +46,7 @@ void jobstts_gfx_init_contexts(jobstts_gfx_context_t* base, u32* otag, POLY_F3* 
         context->sprites = sprites + g_jobstts_gfx_sprite_capacity * index;
         context->sprites_8 = sprites_8 + g_jobstts_gfx_sprite_8_capacity * index;
         context->sprites_16 = sprites_16 + g_jobstts_gfx_sprite_16_capacity * index;
-        context->draw_moves = draw_moves + g_jobstts_gfx_draw_move_capacity * index;
+        context->moves = draw_moves + g_jobstts_gfx_draw_move_capacity * index;
         context->draw_areas = draw_areas + g_jobstts_gfx_draw_area_capacity * index;
 
         jobstts_gfx_init_primitive_buffers(context);
