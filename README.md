@@ -75,6 +75,14 @@ it, the same source is meant to build:
   stays as retail, since restoring it would take design of our own, and so
   do two rules measured and left alone. A blind reviewer audited the claims
   at the end of each phase of work.
+- **Build 3.1e** (tag `build-3.1e`): code debt that changes no byte of either
+  disc. EQUIP's and BUNIT's unit records embed the battle menu's status
+  record; four addresses with a second name read through the tables that own
+  them; the seven AI bytes of an ENTD record are one union; the portrait-flip
+  toggle and four staged-status routines, which BATTLE and WORLD each carry,
+  compile from one text, and three WORLD routines from their twin's; and the
+  stale "Type debt" comments go. A blind reviewer audited the claims and
+  found no code wrong and five texts to sharpen.
 
 ## Getting started
 
