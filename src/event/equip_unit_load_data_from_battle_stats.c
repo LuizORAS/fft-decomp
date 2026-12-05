@@ -40,8 +40,8 @@ void equip_unit_load_data_from_battle_stats(s32 battle_id) {
         unit_count++;
     }
 
-    g_equip_unit_records[0].unit_count = unit_count;
-    g_equip_unit_records[0].battle_id = battle_id;
+    g_equip_unit_records[0].status.unit_count = unit_count;
+    g_equip_unit_records[0].status.screen.battle_id = battle_id;
     g_equip_unit_data[0] = &g_equip_unit_records[0];
     g_equip_unit_data[1] = &g_equip_unit_records[1];
 }

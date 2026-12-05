@@ -455,10 +455,10 @@ functions:
   - {addr: 0x800fb4f0, size: 512, name: world_script_face_unit, hash: 1dda3ec86c0c41a3, source: src/shared/script/script_face_unit.c, source_symbol: script_face_unit}
   - {addr: 0x800fb6f0, size: 516, name: world_script_rotate_unit, hash: be57a905343502c5, source: src/shared/script/script_rotate_unit.c, source_symbol: script_rotate_unit}
   - {addr: 0x800fb8f4, size: 180, name: world_status_queue_current_status_graphics, hash: 61b90cb85376108b}
-  - {addr: 0x800fb9a8, size: 68, name: world_unit_clear_status_staging_data, hash: 646a8fb825513b5d}
-  - {addr: 0x800fb9ec, size: 808, name: world_unit_save_staged_status_data, hash: 2d5ffba79c302f1b}
-  - {addr: 0x800fbd14, size: 1072, name: world_unit_apply_staged_status_data, hash: 3be2d406abbb256c}
-  - {addr: 0x800fc144, size: 432, name: world_unit_update_staged_status_data, hash: 269b013af6ab131a}
+  - {addr: 0x800fb9a8, size: 68, name: world_unit_clear_status_staging_data, hash: 646a8fb825513b5d, source: src/shared/unit/unit_clear_status_staging_data.c, source_symbol: unit_clear_status_staging_data}
+  - {addr: 0x800fb9ec, size: 808, name: world_unit_save_staged_status_data, hash: 2d5ffba79c302f1b, source: src/shared/unit/unit_save_staged_status_data.c, source_symbol: unit_save_staged_status_data}
+  - {addr: 0x800fbd14, size: 1072, name: world_unit_apply_staged_status_data, hash: 3be2d406abbb256c, source: src/shared/unit/unit_apply_staged_status_data.c, source_symbol: unit_apply_staged_status_data}
+  - {addr: 0x800fc144, size: 432, name: world_unit_update_staged_status_data, hash: 269b013af6ab131a, source: src/shared/unit/unit_update_staged_status_data.c, source_symbol: unit_update_staged_status_data}
   - {addr: 0x800fc2f4, size: 632, name: world_script_inflict_status_thread, hash: 2d2fdf0577757d84, source: src/shared/script/script_inflict_status_thread.c, source_symbol: script_inflict_status_thread}
   - {addr: 0x800fc56c, size: 216, name: world_status_inflict_by_entd_unit_id, hash: 3f69fc963f96b44e}
   - {addr: 0x800fc644, size: 448, name: world_script_change_stats, hash: c63a08b76749f8fe, source: src/shared/script/script_change_stats.c, source_symbol: script_change_stats}
@@ -472,7 +472,7 @@ functions:
   - {addr: 0x800fcd68, size: 176, name: script_wait_rotate_event_instruction, hash: d8fa9c97f6edfaa2, source: src/shared/script/script_wait_rotate_event_instruction.c}
   - {addr: 0x800fce18, size: 168, name: world_sound_bg_thread, hash: b51c4e253d5dea85, source: src/shared/sound/sound_run_background_sfx_thread.c, source_symbol: sound_run_background_sfx_thread}
   - {addr: 0x800fcec0, size: 264, name: world_sound_edit_bg_thread, hash: 0180ab71574b16f7, profile: gcc-2.6.3_O2_aspsx-2.34_divcheck, source: src/shared/sound/sound_run_background_fade_thread.c, source_symbol: sound_run_background_fade_thread}
-  - {addr: 0x800fcfc8, size: 172, name: world_script_toggle_message_portrait_flip, hash: ceb3971e4cedddbd}
+  - {addr: 0x800fcfc8, size: 172, name: world_script_toggle_message_portrait_flip, hash: ceb3971e4cedddbd, source: src/shared/script/script_toggle_message_portrait_flip.c, source_symbol: script_toggle_message_portrait_flip}
   - {addr: 0x800fd074, size: 8, name: world_script_opcode_74_event_instruction, hash: 6d64edf91449c1b1}
   - {addr: 0x800fd07c, size: 92, name: world_thread_resolve_id, hash: 674eacc3bba8a117}
   - {addr: 0x800fd0d8, size: 116, name: world_thread_resolve_id_after_current, hash: a367ea7a7bcd9ae1}
@@ -546,7 +546,7 @@ functions:
   - {addr: 0x8010088c, size: 3184, name: world_option_menu_run_list_thread, hash: 632132e7dd8d11d5, profile: gcc-2.6.3_O2_aspsx-2.34_divcheck}
   - {addr: 0x801014fc, size: 40, name: world_option_text_set_blit_source_rect, hash: 8c3c61992650378d}
   - {addr: 0x80101524, size: 24, name: world_option_text_set_blit_destination, hash: f57d9a174ce12b8e}
-  - {addr: 0x8010153c, size: 464, name: world_option_gfx_build_scaled_draw_area_packets, hash: c493e8c86806a8b3}
+  - {addr: 0x8010153c, size: 464, name: world_option_gfx_build_scaled_draw_area_packets, hash: c493e8c86806a8b3, source: src/shared/menu/menu_build_scaled_draw_area_packets.c, source_symbol: menu_build_scaled_draw_area_packets}
   - {addr: 0x8010170c, size: 52, name: world_option_gfx_init_scaled_draw_area_packets, hash: babbe0634130c090, source: src/shared/menu/menu_init_scaled_draw_area_packets.c, source_symbol: menu_init_scaled_draw_area_packets}
   - {addr: 0x80101740, size: 1424, name: world_option_menu_window_frame_thread, hash: 2f0fa75a8ad2ccd3}
   - {addr: 0x80101cd0, size: 1436, name: world_option_menu_thin_window_frame_thread, hash: 96f16acf0efe9d12}
@@ -632,7 +632,7 @@ functions:
   - {addr: 0x801097dc, size: 3236, name: world_screen_build_at_list, hash: fbd15105f39ab67f, profile: gcc-2.6.3_O2_aspsx-2.34_divcheck}
   - {addr: 0x8010a480, size: 40, name: world_gfx_set_blit_source_rect, hash: 9b7f8b6f740c2815, source: src/world/world_option_text_set_blit_source_rect.c, source_symbol: world_option_text_set_blit_source_rect}
   - {addr: 0x8010a4a8, size: 24, name: world_gfx_set_blit_dest_position, hash: 573a5fe65290d88d}
-  - {addr: 0x8010a4c0, size: 464, name: world_screen_gfx_build_scaled_draw_area_packets, hash: a51f79f9dce9dafc}
+  - {addr: 0x8010a4c0, size: 464, name: world_screen_gfx_build_scaled_draw_area_packets, hash: a51f79f9dce9dafc, source: src/shared/menu/menu_build_scaled_draw_area_packets.c, source_symbol: menu_build_scaled_draw_area_packets}
   - {addr: 0x8010a690, size: 52, name: world_screen_gfx_init_scaled_draw_area_packets, hash: 5daaf3af4a8fceaa, source: src/shared/menu/menu_init_scaled_draw_area_packets.c, source_symbol: menu_init_scaled_draw_area_packets}
   - {addr: 0x8010a6c4, size: 1444, name: world_screen_menu_window_frame_thread, hash: ed4c0f0ead7f4d22}
   - {addr: 0x8010ac68, size: 1436, name: world_screen_menu_thin_window_frame_thread, hash: 82f4d7b2eeb33719, source: src/world/world_option_menu_thin_window_frame_thread.c, source_symbol: world_option_menu_thin_window_frame_thread}
@@ -966,7 +966,7 @@ functions:
   - {addr: 0x8012b7e0, size: 300, name: world_input_update_with_message_state, hash: f8908535d9022aea}
   - {addr: 0x8012b90c, size: 36, name: world_menu_clear_cursor_positions, hash: 89bec4665c8b1d67}
   - {addr: 0x8012b930, size: 32, name: world_menu_set_cursor_position, hash: 416b862ed2b0acb7}
-  - {addr: 0x8012b950, size: 32, name: world_menu_init_cursor_position, hash: 416b862ed2b0acb7}
+  - {addr: 0x8012b950, size: 32, name: world_menu_init_cursor_position, hash: 416b862ed2b0acb7, source: src/world/world_menu_set_cursor_position.c, source_symbol: world_menu_set_cursor_position}
   - {addr: 0x8012b970, size: 164, name: world_menu_update_wrapped_vertical_selection, hash: dabd7b84a44f30ea}
   - {addr: 0x8012ba14, size: 104, name: world_menu_update_vertical_selection_and_mark_change, hash: 16ceed0b020207ff}
   - {addr: 0x8012ba7c, size: 164, name: world_menu_update_wrapped_horizontal_selection, hash: 566d1897746aad26}
@@ -1413,9 +1413,7 @@ data:
   - {addr: 0x80156ba8, name: g_world_camera_diagonal_yaws}
   - {addr: 0x80156bb0, name: g_world_script_unit_filter_modes}
   - {addr: 0x80156be0, name: g_world_rotation_speed_frames}
-  - {addr: 0x80156be8, name: g_world_status_removal_mask_unstaged}
-  - {addr: 0x80156bf0, name: g_world_status_removal_mask_staged}
-  - {addr: 0x80156bf8, name: g_world_status_removal_mask_staged_monster}
+  - {addr: 0x80156be8, name: g_world_event_status_masks}
   - {addr: 0x80156c00, name: g_menu_large_number_glyph_rect}
   - {addr: 0x80156c10, name: g_world_menu_small_number_glyph_rect}
   - {addr: 0x80156c20, name: g_menu_stacked_glyph_lower}
@@ -3129,6 +3127,7 @@ overrides:
   - {function: world_menu_update_icon_cursor_sprites, name: g_menu_input_lock_mode, addr: 0x8015330c}
   - {function: world_menu_update_panel_fade, name: g_battle_menu_panel_fade_intensity, addr: 0x80153348}
   - {function: world_menu_update_panel_fade, name: g_battle_menu_panel_fade_mode, addr: 0x80153344}
+  - {function: world_option_gfx_build_scaled_draw_area_packets, name: g_menu_draw_area_scale_percent, addr: 0x80156d24}
   - {function: world_option_gfx_init_scaled_draw_area_packets, name: g_menu_draw_area_template, addr: 0x80156c8c}
   - {function: world_option_menu_draw_text_columns, name: battle_menu_display_text_entry, addr: 0x800fe774}
   - {function: world_option_menu_draw_text_columns, name: battle_menu_draw_font_digits, addr: 0x800fe014}
@@ -3162,6 +3161,7 @@ overrides:
   - {function: world_option_menu_start_crystal_pickup_threads, name: option_thread_wait_forever, addr: 0x8010226c}
   - {function: world_panel_gfx_build_scaled_draw_area_packets, name: g_menu_draw_area_scale_percent, addr: 0x8018ae74}
   - {function: world_panel_gfx_init_scaled_draw_area_packets, name: g_menu_draw_area_template, addr: 0x8018ae6c}
+  - {function: world_screen_gfx_build_scaled_draw_area_packets, name: g_menu_draw_area_scale_percent, addr: 0x8018a3b4}
   - {function: world_screen_gfx_init_scaled_draw_area_packets, name: g_menu_draw_area_template, addr: 0x8016e44c}
   - {function: world_screen_menu_draw_text_columns, name: battle_menu_display_text_entry, addr: 0x800fe774}
   - {function: world_screen_menu_draw_text_columns, name: battle_menu_draw_font_digits, addr: 0x800fe014}
@@ -3250,11 +3250,20 @@ overrides:
   - {function: world_text_save_section_pointers, name: g_text_section_pointers_saved, addr: 0x80154da8}
   - {function: world_text_start_character_thread_if_idle, name: battle_text_run_dialog_thread, addr: 0x800e4d9c}
   - {function: world_text_start_thread_if_idle, name: battle_text_run_dialog_thread, addr: 0x800e4d9c}
+  - {function: world_unit_apply_staged_status_data, name: battle_script_get_current_scenario_finish_operation, addr: 0x800f641c}
+  - {function: world_unit_apply_staged_status_data, name: g_battle_unit_status_staging_data, addr: 0x801a66a8}
+  - {function: world_unit_clear_status_staging_data, name: g_battle_unit_status_staging_data, addr: 0x801a66a8}
+  - {function: world_unit_save_staged_status_data, name: g_battle_event_status_masks, addr: 0x80156be8}
+  - {function: world_unit_save_staged_status_data, name: g_battle_unit_status_staging_data, addr: 0x801a66a8}
   - {function: world_unit_start_view_thread, name: battle_text_build_unit_name_list, addr: 0x800e7b5c}
   - {function: world_unit_start_view_thread, name: battle_thread_is_running_asm, addr: 0x80100164}
   - {function: world_unit_start_view_thread, name: battle_unit_view_supervisor_thread, addr: 0x800f1034}
   - {function: world_unit_start_view_thread, name: g_battle_menu_panel_fade_mode, addr: 0x80153344}
   - {function: world_unit_start_view_thread, name: g_battle_menu_panel_fade_modes, addr: 0x801566b0}
+  - {function: world_unit_update_staged_status_data, name: battle_unit_apply_staged_status_data, addr: 0x800fbd14}
+  - {function: world_unit_update_staged_status_data, name: battle_unit_save_staged_status_data, addr: 0x800fb9ec}
+  - {function: world_unit_update_staged_status_data, name: g_battle_unit_status_staging_data, addr: 0x801a66a8}
+  - {function: world_unit_update_staged_status_data, name: script_filter_unit_id_by_mode, addr: 0x800fae18}
   - {function: world_unit_view_supervisor_thread, name: battle_thread_get_current_parameter_1, addr: 0x80100090}
   - {function: world_unit_view_supervisor_thread, name: g_menu_unit_view_cached_battle_id, addr: 0x8013a60c}
   - {function: world_unit_view_supervisor_thread, name: g_menu_unit_view_cached_comparison_id, addr: 0x8013a60e}

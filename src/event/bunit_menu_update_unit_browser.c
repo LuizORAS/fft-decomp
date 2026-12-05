@@ -25,7 +25,8 @@ void bunit_menu_update_unit_browser(void) {
             g_bunit_comparison_display_flags = BUNIT_REQUEST_FLAGS;
             BUNIT_REQUEST_FLAGS = 0;
             if (g_bunit_status_banner_at_bottom_latch != g_bunit_status_banner_at_bottom) {
-                bcopy(g_bunit_unit_pointers[g_bunit_unit_comparison_index], &g_bunit_panel_comparison_billboard, 0x22);
+                bcopy(&g_bunit_unit_pointers[g_bunit_unit_comparison_index]->status,
+                    &g_bunit_panel_comparison_billboard, sizeof(battle_menu_unit_status_record_t));
                 bcopy(&g_bunit_unit_pointers[g_bunit_unit_comparison_index]->name_index,
                     g_bunit_panel_comparison_unit_data, 0xE);
                 bunit_panel_toggle_comparison_status_thread(1);

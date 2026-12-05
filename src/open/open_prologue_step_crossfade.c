@@ -39,8 +39,8 @@ void open_prologue_step_crossfade(void) {
     u8 fade;
 
     if (g_open_prologue_crossfade_row_flags[0] != 0) {
-        row = g_open_prologue_crossfade_progress - OPEN_IMAGE_BLEND_BAND_HEIGHT;
-        if (row < g_open_prologue_crossfade_progress) {
+        row = g_open_prologue_crossfade_row_flags[1] - OPEN_IMAGE_BLEND_BAND_HEIGHT;
+        if (row < g_open_prologue_crossfade_row_flags[1]) {
             last_row = OPEN_IMAGE_HEIGHT - 1;
             do {
                 if (row >= 0 && row < OPEN_IMAGE_HEIGHT) {
@@ -79,14 +79,10 @@ void open_prologue_step_crossfade(void) {
                     } while (column < OPEN_IMAGE_WIDTH);
                 }
                 row++;
-            } while (row < g_open_prologue_crossfade_progress);
+            } while (row < g_open_prologue_crossfade_row_flags[1]);
         }
-        {
-            u8* progress = &g_open_prologue_crossfade_progress;
-
-            if (++*progress >= OPEN_IMAGE_BLEND_END_ROW) {
-                g_open_prologue_crossfade_row_flags[0] = 0;
-            }
+        if (++g_open_prologue_crossfade_row_flags[1] >= OPEN_IMAGE_BLEND_END_ROW) {
+            g_open_prologue_crossfade_row_flags[0] = 0;
         }
     }
 }

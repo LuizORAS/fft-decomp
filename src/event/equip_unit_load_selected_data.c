@@ -11,16 +11,21 @@ void equip_unit_load_selected_data(void) {
     equip_unit_data_t* unit;
 
     unit = g_equip_unit_data[g_equip_unit_selected_index];
-    if (unit->gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_HP].max < unit->gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_HP].value) {
-        unit->gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_HP].value = unit->gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_HP].max;
+    if (unit->status.gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_HP].max
+        < unit->status.gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_HP].value) {
+        unit->status.gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_HP].value
+            = unit->status.gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_HP].max;
     }
 
     unit = g_equip_unit_data[g_equip_unit_selected_index];
-    if (unit->gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_MP].max < unit->gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_MP].value) {
-        unit->gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_MP].value = unit->gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_MP].max;
+    if (unit->status.gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_MP].max
+        < unit->status.gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_MP].value) {
+        unit->status.gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_MP].value
+            = unit->status.gauges[BATTLE_MENU_UNIT_STATUS_GAUGE_MP].max;
     }
 
-    bcopy(g_equip_unit_data[g_equip_unit_selected_index], &g_equip_selected_unit_stat_summary, 0x22);
+    bcopy(&g_equip_unit_data[g_equip_unit_selected_index]->status, &g_equip_selected_unit_stat_summary,
+        sizeof(battle_menu_unit_status_record_t));
     bcopy(&g_equip_unit_data[g_equip_unit_selected_index]->identity, &g_equip_panel_selected_unit_data,
         sizeof(world_menu_unit_status_identity_t));
     bcopy(&g_equip_unit_data[g_equip_unit_selected_index]->move, &g_menu_status_panel_fields, 0x40);

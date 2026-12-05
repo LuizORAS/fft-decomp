@@ -412,8 +412,8 @@ void menu_build_unit_portrait_transition(const RECT* texture_rect, s32* transiti
  * areas and VRAM transfers, the distance-shaded rows and the cursor trail. */
 
 /* Menu frame buffer: primitive pools followed by drawing/display state. BUNIT uses the environments; EQUIP owns the
- * same 236-byte buffers without reading or writing the environment suffix. Type debt (QUIRKS.md): jobstts_gfx_context_t
- * keeps the same pool layout under other pool names. */
+ * same 236-byte buffers without reading or writing the environment suffix. JOBSTTS has its own type with the same pools
+ * (jobstts_gfx_context_t): its contexts are 244 bytes apart and nothing past the pools is used. */
 typedef struct bunit_menu_gfx_context {
     u32* otag;                /* 0x00 */
     POLY_F3* poly_f3;         /* 0x04 */

@@ -4,8 +4,7 @@
 #include "psx/types.h"
 
 /* Point the scrollable list menu at a new -1 terminated entry list and reset
-   its render state. Type debt (QUIRKS.md): text_table is a u8* text section
-   read as 16-bit values. */
+   its render state. */
 void equip_menu_init_scrollable_list_core(s16* entries, s32 selected_index, u8* text_table) {
     g_equip_menu_list_entries = entries;
     g_equip_menu_list_text_table = text_table;

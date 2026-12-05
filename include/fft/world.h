@@ -257,11 +257,11 @@ void world_map_reset_script_light_transform(void);
  * its rect stores, which the target does not do. */
 extern RECT g_world_status_display_image_rects[BATTLE_STATUS_COUNT];
 
-/* Per-byte status removal masks applied while an event stages a unit. */
-extern u8 g_world_status_removal_mask_unstaged[BATTLE_STATUS_BYTE_COUNT];
-
-extern u8 g_world_status_removal_mask_staged[BATTLE_STATUS_BYTE_COUNT];
-extern u8 g_world_status_removal_mask_staged_monster[BATTLE_STATUS_BYTE_COUNT];
+/* WORLD's copy of BATTLE's g_battle_event_status_masks: three eight-byte status removal masks
+ * applied while an event stages a unit, in battle_event_status_mask_set_e order (battle started,
+ * pre-battle, pre-battle monster or undead). The shared unit_save_staged_status_data reads it
+ * under BATTLE's name. */
+extern u8 g_world_event_status_masks[3][8];
 
 /* Thread parameter blocks of the formation status panels (0x8018ba2c, eight
  * 0x14-byte wldcore_menu_status_thread_t records). */
@@ -381,7 +381,9 @@ extern world_glyph_blit_t g_world_gfx_image_blit_destination;
 extern world_glyph_blit_t g_world_gfx_image_blit_source;
 extern RECT g_world_gfx_temporary_draw_area;
 extern s8 g_world_gfx_vsync_mode;
-extern u16 g_world_gfx_draw_area_scale_percent[];
+/* The option copy's twelve crop percentages; menu_build_scaled_draw_area_packets reads them as
+ * g_menu_draw_area_scale_percent (an override). */
+extern const u16 g_world_gfx_draw_area_scale_percent[12];
 
 /* A full-screen texture window (x=0, y=0, w=0x100, h=0x100 in the WORLD data
  * at 0x8016e44c), copied verbatim into a menu record's DR_MODE by
@@ -1909,8 +1911,9 @@ extern RECT g_world_menu_item_palette_rect;
 extern RECT g_world_menu_unit_image_rect_a;
 extern RECT g_world_menu_unit_image_rect_b;
 extern clut_t g_world_menu_common_clut_data;
-extern const u16 g_world_menu_zoom_percentages[12]; /* twelve crop percentages, indexed by step */
-extern s16* g_world_menu_entry_text_id_tables[];    /* 16-bit tables selected by entry select_text_table */
+/* The menu-screen copy's twelve crop percentages, read as g_menu_draw_area_scale_percent. */
+extern const u16 g_world_menu_zoom_percentages[12];
+extern s16* g_world_menu_entry_text_id_tables[]; /* 16-bit tables selected by entry select_text_table */
 extern s32 g_world_menu_number_entry_digit_steps[];
 extern s32 g_world_menu_indicator_packet_index[2];
 extern s32 g_world_menu_indicator_brightness[2];

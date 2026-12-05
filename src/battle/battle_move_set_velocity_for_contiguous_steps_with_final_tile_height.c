@@ -7,9 +7,6 @@
  * the remaining path while the steps keep the same direction quadrant and the
  * ground stays at the unit's current height, then hands the accumulated
  * edge-to-edge delta to the velocity solver.
- *
- * The step code is copied to a 16-bit value before the switch, as in the clamped
- * twin: read through the byte again, cse reuses the direction test's load.
  */
 void battle_move_set_velocity_for_contiguous_steps_with_final_tile_height(
     battle_unit_t* unit, const battle_walk_path_t* path, const battle_move_step_t* step) {
@@ -27,7 +24,6 @@ void battle_move_set_velocity_for_contiguous_steps_with_final_tile_height(
     s32 end_z;
     u32 layer;
     map_tile_depth_t depth;
-    s16 code;
 
     battle_map_get_tile_data_pointer(unit->map_x, unit->map_y, unit->map_z);
     x = unit->map_x;
@@ -42,25 +38,24 @@ void battle_move_set_velocity_for_contiguous_steps_with_final_tile_height(
         if (current->direction != step->direction) {
             break;
         }
-        code = *(u8*)current;
-        switch (code >> 6) {
+        switch (current->direction) {
         case BATTLE_MOVE_STEP_DIRECTION_EAST:
-            x += (code & 3) + 1;
+            x += current->length + 1;
             end_x = (x * BATTLE_MAP_TILE_SIZE) + BATTLE_MAP_TILE_SIZE;
             end_y = (y * BATTLE_MAP_TILE_SIZE) + BATTLE_MOVE_STEP_HALF_WIDTH;
             break;
         case BATTLE_MOVE_STEP_DIRECTION_WEST:
-            x -= (code & 3) + 1;
+            x -= current->length + 1;
             end_x = x * BATTLE_MAP_TILE_SIZE;
             end_y = (y * BATTLE_MAP_TILE_SIZE) + BATTLE_MOVE_STEP_HALF_WIDTH;
             break;
         case BATTLE_MOVE_STEP_DIRECTION_SOUTH:
-            y -= (code & 3) + 1;
+            y -= current->length + 1;
             end_x = (x * BATTLE_MAP_TILE_SIZE) + BATTLE_MOVE_STEP_HALF_WIDTH;
             end_y = y * BATTLE_MAP_TILE_SIZE;
             break;
         case BATTLE_MOVE_STEP_DIRECTION_NORTH:
-            y += (code & 3) + 1;
+            y += current->length + 1;
             end_x = (x * BATTLE_MAP_TILE_SIZE) + BATTLE_MOVE_STEP_HALF_WIDTH;
             end_y = (y * BATTLE_MAP_TILE_SIZE) + BATTLE_MAP_TILE_SIZE;
             break;

@@ -15,8 +15,8 @@
  * Waits 40 frames when a unit lost Jump or Float, 40 more after Jump. Does nothing while
  * g_menu_input_mode is set. The event interpreter stages every unit at the start of an
  * event when script variable 0x1fd is set and restores them at its end; the Inflict Status thread
- * stages its unit. The WORLD twin is world_unit_update_staged_status_data. */
-void battle_unit_update_staged_status_data(u16 unit_id, u16 restore) {
+ * stages its unit. BATTLE and WORLD compile this text. */
+void unit_update_staged_status_data(u16 unit_id, u16 restore) {
     s32 filter_mode;
     s32 unit_index;
     s32 battle_id;

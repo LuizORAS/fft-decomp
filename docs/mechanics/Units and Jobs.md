@@ -198,7 +198,6 @@ keeps each job's JP as a byte pair.
   was meant, for the random body armor. The Developer's Cut tests Equip Armor.
 - [[main_unit_copy_job_data]] gives the immortal and formation immunity sets
   only to units that are both.
-- The ENTD 7-byte AI copy reads three bytes past `ai_target_xy`.
 
 ## Functions in scope
 

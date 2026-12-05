@@ -105,7 +105,8 @@ u32 open_input_check_repeating_directional(u32 buttons);
  * pictures (the title's frame, the prologue's pictures and the ending's). */
 
 extern s32 g_open_file_current_openbk_image_id;
-extern const s32 g_open_file_openbk_end_sector_offsets[];
+/* Sector offset of each of the seven OPNBK.BIN images, then the file's length
+ * in sectors: image i runs from entry i to entry i + 1. */
 extern const s32 g_open_file_openbk_start_sector_offsets[];
 
 /* card */
@@ -440,7 +441,8 @@ extern u16* g_open_prologue_crossfade_file_pixels;
 /* Volatile: open_prologue_step_crossfade reloads it every column. */
 extern u16* volatile g_open_prologue_crossfade_source;
 
-extern u8 g_open_prologue_crossfade_progress;
+/* The crossfade's state: [0] is set while it runs, [1] is the progress row and
+ * [2 + row] is each picture row's fade step. */
 extern u8 g_open_prologue_crossfade_row_flags[];
 extern open_prologue_t g_open_prologue;
 extern POLY_GT4 g_open_prologue_line_primitives[2][14];
@@ -501,9 +503,11 @@ extern u8 g_open_birthday_title_image[];
 extern u8 g_open_birthday_window_image[];
 
 /* Start date of each ordinary sign as {month, day} byte pairs, Aries first
- * ({3, 21}, {4, 20}, ...). open_birthday_to_zodiac_date indexes
- * it flat ([i * 2], [i * 2 + 1]), and it is not const: that routine reloads a
- * day after storing through its month pointer. */
+ * ({3, 21}, {4, 20}, ...). open_birthday_to_zodiac_date indexes it flat
+ * ([i * 2], [i * 2 + 1]): it keeps the day column (the table plus 1) and reads
+ * a month one byte before its day, which none of the calendar_date_t
+ * spellings measured compiles to (QUIRKS.md). It is not const: that routine
+ * reloads a day after storing through its month pointer. */
 extern u8 g_open_birthday_zodiac_start_dates[ZODIAC_SIGN_ORDINARY_COUNT * 2];
 
 s32 open_birthday_to_day_of_year(s32 month, s32 day);

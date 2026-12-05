@@ -84,7 +84,7 @@ void bunit_gfx_draw_unit_sprite_and_name_plate(s16 unit, s32 x, s32 y) {
     menu_gfx_enqueue_oriented_textured_quad(&g_bunit_unit_shadow_sprite, 0, TEXTURE_UV_FLIP_NONE, 1, 5);
     g_bunit_unit_dot_sprite.position.x = x;
     g_bunit_unit_dot_sprite.position.y = y;
-    if (g_bunit_unit_pointers[unit]->team_kind == 1) {
+    if (g_bunit_unit_pointers[unit]->status.team_kind == 1) {
         g_bunit_unit_dot_sprite.source.clut = 0x3F12;
     } else {
         g_bunit_unit_dot_sprite.source.clut = 0x3F13;
