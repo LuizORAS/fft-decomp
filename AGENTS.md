@@ -70,6 +70,7 @@ remain excluded. Never modify `meta/`.
 | `src/<module>/` | One C file per function, named after it (a `.s` file for an original hand-written routine) |
 | `src/shared/<subsystem>/` | Proven shared implementations: one source compiled at every original entry that runs it, bound per module with `source:` and `source_symbol` in `target/` |
 | `src/lib/psyq/<library>/`, `src/lib/suzuki/` | Byte-exact library reconstructions, registered with explicit `source:` paths in their original module |
+| `src/port/` | The native port's CMake project (`CMakeLists.txt`) and a toolchain file per target (`cmake/`) |
 | `include/fft/` | Module headers (`main.h`, `world.h`, `wldcore.h`, `open.h`, `effect.h`, `event_<overlay>.h`), BATTLE's subsystem headers (`battle_<subsystem>.h`, all included by `battle.h`) and shared type headers (`data.h`, `gfx.h`, `map.h`, `memory.h`, `menu.h`, `menu_script.h`, `script.h`, `sound.h`, `thread.h`, `unit.h`), plus `disc.h` and `ram.h`, generated from `target/disc.yaml` and `target/ram.yaml` |
 | `include/psx/` | Psy-Q SDK, library and PS1 hardware declarations (keep SDK names and signatures) |
 | `target/*.yaml` | Every disc module: functions with hashes, data names, libraries, regions |
@@ -77,6 +78,7 @@ remain excluded. Never modify `meta/`.
 | `target/ram.yaml` | The RAM the modules load into: each window with its modules and what bounds it, and the windows resident together |
 | `target/editions.yaml` | The build options sources test with `#ifdef` and the editions that combine them; the build without an edition is the original disc |
 | `target/edits.yaml` | The bytes an option changes in place in a module's data or a disc file, each with the hash of the original bytes it replaces |
+| `target/port.yaml` | The C sources the native port cannot compile yet, each with the reason |
 | `tools/` | Go tooling (its own module), rebuilt from the working tree on every `make` call, and the emulator scripts of `make smoke` and `make scenario`: what their runs share (`emulator.lua`), their own (`smoke.lua`, `scenario.lua`), the scenarios (`scenarios/`) and the runner (`emulator.sh`) |
 | `QUIRKS.md` | Index of retail bugs and code that looks wrong on purpose |
 | `CODEBASE.md` | Architecture guide: disc modules, boot and game loop, engine services, how to find things |
@@ -112,6 +114,7 @@ make check [MODULE=x]      # compile and compare with target/ hashes; no BIN nee
 make build [MODULE=x]      # link each module whole from its objects and the bytes between them, taking each name another module places from that module's link (a second pass); compare with the original file (function hashes without the BIN, the data bytes then zeros); fail on an image past its RAM window and print each window's room; every module with the BIN also builds the disc in build/disc and checks its sha256
 make build SHIFT=16        # a test disc in build/shift: every module's image opens 16 bytes (break instructions) at its start, MAIN pads to whole sectors and a file that outgrows its sectors moves; fail on a word that changed unexplained (needs the BIN)
 make build EDITION=dc      # an edition of target/editions.yaml (dc: the Developer's Cut): every source preprocessed with its options (-DFIX_BUGS ...), outputs and disc under build/dc; build and check run its change guard first, and build moves everything after a changed function that grows and writes the data edits of its options (see editions.yaml and edits.yaml below); check, warnings, decl-check, diff, checksums, smoke and patch take EDITION too, and the commands that check the original disc refuse it
+make build EDITION=port    # the native port (the edition port), in the port's image: target/'s C sources compiled by CMake for Linux and Windows 32-bit into build/port/<target>, with PSY-Z and SDL3 from external/psyz (fetched when missing), apart from the Psy-Q libraries, whose interface PSY-Z gives, and the routines in assembly; fails on a source that does not compile and on one target/port.yaml lists that does
 make patch-check [MODULE=x] # cross-check make build the way the disc was built before the link: each function compiled alone and written over a copy of its original module image, every copy identical, and every module's copy makes the disc in build/patch/disc, sha256 checked (needs the BIN)
 make extract               # extract the BIN (build/checksums/diff do it on demand)
 make checksums             # refresh hashes from the ORIGINAL bytes only (functions and data edits)
@@ -176,7 +179,7 @@ every module once. Optional overrides: `JOBS`, `CACHE=0`, `WORK_DIR`,
 
 ## target/*.yaml
 
-One YAML document per module, plus `disc.yaml`, `ram.yaml`, `editions.yaml` and `edits.yaml` (below); `event.yaml` and
+One YAML document per module, plus `disc.yaml`, `ram.yaml`, `editions.yaml`, `edits.yaml` and `port.yaml` (below); `event.yaml` and
 `effect.yaml` hold many, separated by `---`. `make config-fmt` defines the canonical form (unquoted hex
 addresses, decimal sizes, one flow mapping per line, sorted rows) and
 `make check-config` rejects anything else.
@@ -311,6 +314,14 @@ header), past its file's end (a table that grows is not an edit), over a
 relocation, disc or ram word or another edit, on a module's file given by
 offset, on a `mixed` file, on a whole word that reads as a RAM address and on
 an option no edition builds.
+
+`port.yaml` lists the C sources the native port cannot compile yet,
+`{source, why}`, each until its port code under `PORT` exists.
+`make check-config` fails on a listed source the port does not compile (a
+routine in assembly, a Psy-Q library's, none of a function's), on one listed
+twice or without why, and on the file when no edition builds `PORT`;
+`make build EDITION=port` fails on any other source that does not compile
+and on a listed one that does.
 
 To add a function: write `src/<module>/<name>.c`, add its `functions` row and
 any new `data` rows, then `make config-fmt`, `make checksums`,
@@ -476,7 +487,8 @@ program for other machines: its options are the Developer's Cut's and
 `PORT`. It reads the game's data from the player's BIN at run time, so no
 game data enters the repository or the executables. No PS1 edition builds
 `PORT`, so code under it never reaches a disc, and every change still ends
-with both discs byte-identical. The PS1 commands refuse the port edition.
+with both discs byte-identical. The PS1 commands refuse the port edition;
+`make build EDITION=port` builds it.
 
 - `PORT` changes how the game runs, never what it does: rules and content
   are the same in both editions, and a change to them goes under `FIX_BUGS`
@@ -498,6 +510,13 @@ with both discs byte-identical. The PS1 commands refuse the port edition.
   `external/psyz`) is a git submodule that only the port builds. Code under
   `PORT` and in `src/port/` may add functions and globals the original lacks;
   the PS1 editions' link still refuses them.
+- The port compiles the game's C with GCC as `gnu89` with the project's
+  headers alone, and as the PS1 build runs it: `char` unsigned and common
+  symbols (the PS1 compiler's flags), signed overflow wrapping (`-fwrapv`,
+  the R3000's arithmetic), no strict aliasing, and on Windows GCC's bit-field
+  layout (`-mno-ms-bitfields`), which the size asserts check.
+  The Psy-Q libraries' interface comes from PSY-Z, so their sources stay out
+  of the port.
 - Each routine in `.s` gets its portable C twin, `<name>.c` beside it, which
   only the port compiles and which is tested against the original routine.
   Its "Hand-written assembly" entry ends "Fixed under `PORT`".

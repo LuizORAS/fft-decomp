@@ -1,0 +1,414 @@
+// port.go builds the native port, an edition that builds the option PORT:
+// the game's C sources, which target/ lists, compiled with the CMake project
+// in src/port for each port target into build/<edition>/<target>, with PSY-Z
+// and SDL3 from the submodule external/psyz. target/port.yaml lists the
+// sources the port cannot compile yet, each with the reason; the build fails
+// on any other source that does not compile and on a listed one that does.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+const (
+	portPath = modulesConfigDir + "/port.yaml"
+	// portCMakeDir is the port's CMake project, with a toolchain file per
+	// target in its cmake/.
+	portCMakeDir = "src/port"
+	// psyqLibraryDir holds the Psy-Q libraries. PSY-Z gives the port their
+	// interface, so the port compiles none of them.
+	psyqLibraryDir = "src/lib/psyq/"
+	psyzCMakeFile  = "external/psyz/psyz/CMakeLists.txt"
+	sdlCMakeFile   = "external/psyz/external/SDL/CMakeLists.txt"
+)
+
+// portTargets are the machines the port builds for.
+var portTargets = []string{"linux32", "win32"}
+
+// portFile is target/port.yaml.
+type portFile struct {
+	Comment string
+	Pending []portPending
+}
+
+// portPending is a source the port cannot compile yet, and why.
+type portPending struct {
+	Source string `yaml:"source"`
+	Why    string `yaml:"why"`
+}
+
+type portYAML struct {
+	Pending []portPending `yaml:"pending"`
+}
+
+func parsePort(data []byte) (*portFile, error) {
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	var file portYAML
+	if err := decoder.Decode(&file); err != nil {
+		return nil, err
+	}
+	return &portFile{Comment: leadingComment(data), Pending: file.Pending}, nil
+}
+
+// renderPort writes the canonical form: the pending sources by path, one
+// flow mapping per line.
+func renderPort(port *portFile) []byte {
+	pending := slices.Clone(port.Pending)
+	sort.SliceStable(pending, func(i, j int) bool { return pending[i].Source < pending[j].Source })
+	var out bytes.Buffer
+	if port.Comment != "" {
+		out.WriteString(port.Comment + "\n")
+	}
+	if len(pending) == 0 {
+		out.WriteString("pending: []\n")
+		return out.Bytes()
+	}
+	out.WriteString("pending:\n")
+	for _, item := range pending {
+		fmt.Fprintf(&out, "  - {source: %s, why: %s}\n", yamlText(item.Source), yamlText(item.Why))
+	}
+	return out.Bytes()
+}
+
+// buildsPort reports whether an edition builds PORT.
+func (config *projectConfig) buildsPort() bool {
+	if config.Editions == nil {
+		return false
+	}
+	for _, edition := range config.Editions.Editions {
+		if slices.Contains(edition.Options, portOption) {
+			return true
+		}
+	}
+	return false
+}
+
+// portEdition returns the edition name when it builds PORT, and nil
+// otherwise.
+func (config *projectConfig) portEdition(name string) *buildEdition {
+	if config.Editions == nil || name == "" {
+		return nil
+	}
+	edition := config.Editions.edition(name)
+	if edition == nil || !slices.Contains(edition.Options, portOption) {
+		return nil
+	}
+	return edition
+}
+
+// portSources are the C sources the port compiles, sorted: every function's
+// source in every module, once, except the routines in assembly and the
+// Psy-Q libraries.
+func (config *projectConfig) portSources() []string {
+	seen := map[string]bool{}
+	var sources []string
+	for _, m := range config.Modules {
+		for index := range m.Functions {
+			f := &m.Functions[index]
+			source := m.sourceOf(f)
+			if f.Asm != "" || filepath.Ext(source) != ".c" || strings.HasPrefix(source, psyqLibraryDir) || seen[source] {
+				continue
+			}
+			seen[source] = true
+			sources = append(sources, source)
+		}
+	}
+	sort.Strings(sources)
+	return sources
+}
+
+// validatePort checks target/port.yaml: that an edition builds PORT, and
+// that each source it lists is one the port compiles, listed once, with the
+// reason.
+func validatePort(config *projectConfig, fail func(string, ...any)) {
+	if config.Port == nil {
+		return
+	}
+	if !config.buildsPort() {
+		fail("%s lists sources, but no edition of %s builds %s", portPath, editionsPath, portOption)
+	}
+	sources := map[string]bool{}
+	for _, source := range config.portSources() {
+		sources[source] = true
+	}
+	seen := map[string]bool{}
+	for _, item := range config.Port.Pending {
+		where := portPath + ": " + item.Source
+		switch {
+		case !sources[item.Source]:
+			fail("%s is no source the port compiles: a function's C source outside %s", where, psyqLibraryDir)
+		case seen[item.Source]:
+			fail("%s appears twice", where)
+		case strings.TrimSpace(item.Why) == "":
+			fail("%s does not say why", where)
+		}
+		seen[item.Source] = true
+	}
+}
+
+// portSourcesCMake is build/<edition>/sources.cmake, which the port's CMake
+// project includes: the edition's options, the sources it compiles and the
+// ones target/port.yaml lists, as paths from the repository root.
+func portSourcesCMake(edition *buildEdition, compiled, pending []string) []byte {
+	var out bytes.Buffer
+	fmt.Fprintf(&out, "# Written by make build EDITION=%s from target/.\n", edition.Name)
+	fmt.Fprintf(&out, "set(FFT_PORT_OPTIONS %s)\n", strings.Join(edition.Options, " "))
+	for _, list := range []struct {
+		name    string
+		sources []string
+	}{{"FFT_PORT_SOURCES", compiled}, {"FFT_PORT_PENDING", pending}} {
+		fmt.Fprintf(&out, "set(%s", list.name)
+		for _, source := range list.sources {
+			fmt.Fprintf(&out, "\n    %s", source)
+		}
+		out.WriteString(")\n")
+	}
+	return out.Bytes()
+}
+
+// buildPort is make build with an edition that builds PORT: the C sources
+// compiled for each port target in build/<edition>/<target>, with PSY-Z and
+// SDL3, then each source target/port.yaml lists built apart, which must
+// still fail.
+func (p project) buildPort(config *projectConfig, edition *buildEdition) error {
+	for _, file := range []string{psyzCMakeFile, sdlCMakeFile} {
+		if _, err := os.Stat(filepath.Join(p.root, file)); err != nil {
+			return fmt.Errorf("%s is missing: the port builds PSY-Z from the submodule external/psyz and its own submodule external/SDL, which make build EDITION=%s fetches", file, edition.Name)
+		}
+	}
+	if _, err := exec.LookPath("cmake"); err != nil {
+		return fmt.Errorf("no cmake: the port builds in the Dockerfile's port stage, which make build EDITION=%s uses", edition.Name)
+	}
+	listed := map[string]bool{}
+	if config.Port != nil {
+		for _, item := range config.Port.Pending {
+			listed[item.Source] = true
+		}
+	}
+	var compiled, pending []string
+	for _, source := range config.portSources() {
+		if listed[source] {
+			pending = append(pending, source)
+		} else {
+			compiled = append(compiled, source)
+		}
+	}
+	out := filepath.Join(p.root, "build", edition.Name)
+	sourcesFile := filepath.Join(out, "sources.cmake")
+	if err := writeFileIfChanged(sourcesFile, portSourcesCMake(edition, compiled, pending)); err != nil {
+		return err
+	}
+	jobs, err := toolJobs()
+	if err != nil {
+		return err
+	}
+	fmt.Printf("port: %d C sources, %d of them listed in %s\n", len(compiled)+len(pending), len(pending), portPath)
+	for _, target := range portTargets {
+		dir := filepath.Join(out, target)
+		if err := p.configurePort(dir, target, sourcesFile); err != nil {
+			return err
+		}
+		failed, err := p.runPortBuild(dir, "build.log", jobs)
+		if err != nil {
+			return err
+		}
+		if len(failed) > 0 {
+			return fmt.Errorf("port %s: the compile failed for %s (%s):\n  %s\nfix each, or list in %s, with why, one that waits for its port code",
+				target, sourceCount(len(failed)), p.relative(filepath.Join(dir, "build.log")), strings.Join(failed, "\n  "), portPath)
+		}
+		if err := p.checkPortPending(dir, target, pending, jobs); err != nil {
+			return err
+		}
+		fmt.Printf("port %s: %s, with PSY-Z and SDL3; the %d sources %s lists still fail\n",
+			target, p.relative(filepath.Join(dir, "libfft.a")), len(pending), portPath)
+	}
+	return nil
+}
+
+// configurePort runs CMake's configure step for target in dir, once: later
+// builds rerun it themselves when the project or the source list changes.
+func (p project) configurePort(dir, target, sourcesFile string) error {
+	if _, err := os.Stat(filepath.Join(dir, "build.ninja")); err == nil {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	log := filepath.Join(dir, "configure.log")
+	err := runLogged(log, "cmake", "-S", filepath.Join(p.root, portCMakeDir), "-B", dir, "-G", "Ninja",
+		"-DCMAKE_TOOLCHAIN_FILE="+filepath.Join(p.root, portCMakeDir, "cmake", target+".cmake"),
+		"-DCMAKE_BUILD_TYPE=RelWithDebInfo", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
+		"-DFFT_PORT_SOURCES_FILE="+sourcesFile)
+	if err != nil {
+		return fmt.Errorf("port %s: CMake's configure step failed (%s): %w", target, p.relative(log), err)
+	}
+	return nil
+}
+
+// runPortBuild builds dir's default targets (or the listed ones) past every
+// failure, with its output in dir/logName, and returns the sources whose
+// compile failed. An error is a failure that names no source.
+func (p project) runPortBuild(dir, logName string, jobs int, targets ...string) ([]string, error) {
+	command := []string{"cmake", "--build", dir, "--parallel", strconv.Itoa(jobs)}
+	for _, target := range targets {
+		command = append(command, "--target", target)
+	}
+	command = append(command, "--", "-k", "0")
+	log := filepath.Join(dir, logName)
+	buildErr := runLogged(log, command...)
+	data, err := os.ReadFile(log)
+	if err != nil {
+		return nil, err
+	}
+	objects := ninjaFailures(data)
+	if buildErr == nil {
+		return nil, nil
+	}
+	if len(objects) == 0 {
+		return nil, fmt.Errorf("cmake --build %s failed (%s): %w", p.relative(dir), p.relative(log), buildErr)
+	}
+	sources, err := p.portObjectSources(dir)
+	if err != nil {
+		return nil, err
+	}
+	var failed []string
+	for _, object := range objects {
+		source, ok := sources[object]
+		if !ok {
+			return nil, fmt.Errorf("cmake --build %s failed on %s, which is no compiled source (%s)", p.relative(dir), object, p.relative(log))
+		}
+		failed = append(failed, source)
+	}
+	sort.Strings(failed)
+	return failed, nil
+}
+
+// checkPortPending builds the sources target/port.yaml lists, which must all
+// still fail: one that compiles belongs in the build.
+func (p project) checkPortPending(dir, target string, pending []string, jobs int) error {
+	if len(pending) == 0 {
+		return nil
+	}
+	failed, err := p.runPortBuild(dir, "pending.log", jobs, "fft_pending")
+	if err != nil {
+		return err
+	}
+	var compiles []string
+	for _, source := range pending {
+		if !slices.Contains(failed, source) {
+			compiles = append(compiles, source)
+		}
+	}
+	if len(compiles) > 0 {
+		return fmt.Errorf("port %s: %s that %s lists compiled; remove each from it:\n  %s",
+			target, sourceCount(len(compiles)), portPath, strings.Join(compiles, "\n  "))
+	}
+	return nil
+}
+
+// sourceCount is "1 source" or "N sources".
+func sourceCount(count int) string {
+	if count == 1 {
+		return "1 source"
+	}
+	return fmt.Sprintf("%d sources", count)
+}
+
+// ninjaFailures returns the outputs of the commands that failed, from
+// Ninja's "FAILED: <outputs>" lines.
+func ninjaFailures(log []byte) []string {
+	var outputs []string
+	scanner := bufio.NewScanner(bytes.NewReader(log))
+	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	for scanner.Scan() {
+		if rest, ok := strings.CutPrefix(scanner.Text(), "FAILED: "); ok {
+			outputs = append(outputs, strings.Fields(rest)...)
+		}
+	}
+	return outputs
+}
+
+// portObjectSources maps each object of dir's compile_commands.json, as
+// Ninja names it, to its source's path from the repository root.
+func (p project) portObjectSources(dir string) (map[string]string, error) {
+	data, err := os.ReadFile(filepath.Join(dir, "compile_commands.json"))
+	if err != nil {
+		return nil, err
+	}
+	var commands []struct {
+		File    string `json:"file"`
+		Command string `json:"command"`
+		Output  string `json:"output"`
+	}
+	if err := json.Unmarshal(data, &commands); err != nil {
+		return nil, fmt.Errorf("%s: %w", p.relative(filepath.Join(dir, "compile_commands.json")), err)
+	}
+	sources := make(map[string]string, len(commands))
+	for _, command := range commands {
+		output := command.Output
+		if output == "" {
+			output = compileOutput(command.Command)
+		}
+		if source, err := filepath.Rel(p.root, command.File); err == nil && output != "" {
+			sources[output] = filepath.ToSlash(source)
+		}
+	}
+	return sources, nil
+}
+
+// compileOutput is the object a compile command writes, its -o argument:
+// the image's CMake (3.25) leaves compile_commands.json's output field out.
+func compileOutput(command string) string {
+	fields := strings.Fields(command)
+	for index, field := range fields {
+		if field == "-o" && index+1 < len(fields) {
+			return fields[index+1]
+		}
+	}
+	return ""
+}
+
+// runLogged runs a command with its output in log.
+func runLogged(log string, command ...string) error {
+	file, err := os.Create(log)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	cmd := exec.Command(command[0], command[1:]...)
+	cmd.Stdout, cmd.Stderr = file, file
+	return cmd.Run()
+}
+
+// writeFileIfChanged writes data unless path already holds it, so a build
+// that watches path sees no change.
+func writeFileIfChanged(path string, data []byte) error {
+	if existing, err := os.ReadFile(path); err == nil && bytes.Equal(existing, data) {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return atomicWrite(path, data)
+}
+
+// relative is path from the repository root, for messages.
+func (p project) relative(path string) string {
+	if rel, err := filepath.Rel(p.root, path); err == nil {
+		return filepath.ToSlash(rel)
+	}
+	return path
+}

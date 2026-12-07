@@ -1034,7 +1034,8 @@ func crossModuleValues(resolver symbolResolver, m *moduleSpec, bindings map[stri
 
 // buildCommand is make build: every selected module linked whole and
 // compared with its original, and with all of them identical the disc in
-// build/disc; --shift=N links the test disc in build/shift instead.
+// build/disc; --shift=N links the test disc in build/shift instead. An
+// edition that builds PORT builds the native port (buildPort).
 func (p project) buildCommand(args []string) error {
 	flags := flag.NewFlagSet("build", flag.ContinueOnError)
 	selection := flags.String("module", "", "modules to build (default: all, and the disc)")
@@ -1052,6 +1053,12 @@ func (p project) buildCommand(args []string) error {
 	config, err := p.loadCheckedConfig()
 	if err != nil {
 		return err
+	}
+	if port := config.portEdition(*edition); port != nil {
+		if *selection != "" {
+			return fmt.Errorf("edition %s builds the native port, which takes every module: drop MODULE", port.Name)
+		}
+		return p.buildPort(config, port)
 	}
 	if p, err = p.withEdition(config, *edition); err != nil {
 		return err

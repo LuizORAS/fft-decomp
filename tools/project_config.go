@@ -31,6 +31,7 @@ type projectConfig struct {
 	RAM      *ramMap       // target/ram.yaml; nil when the checkout has none
 	Editions *editionsFile // target/editions.yaml; nil when the checkout has none
 	Edits    *editsFile    // target/edits.yaml; nil when the checkout has none
+	Port     *portFile     // target/port.yaml; nil when the checkout has none
 	byID     map[string]*moduleSpec
 	// discFiles are the layout's files by path, for the disc words.
 	discFiles map[string]discFileFact
@@ -476,6 +477,12 @@ func (p project) loadProjectConfig() (*projectConfig, error) {
 		}
 		if relative == editsPath {
 			if config.Edits, err = parseEdits(data); err != nil {
+				return nil, fmt.Errorf("%s: %w", relative, err)
+			}
+			continue
+		}
+		if relative == portPath {
+			if config.Port, err = parsePort(data); err != nil {
 				return nil, fmt.Errorf("%s: %w", relative, err)
 			}
 			continue
@@ -970,6 +977,9 @@ func renderConfigFiles(config *projectConfig) map[string][]byte {
 	if config.Edits != nil {
 		files[editsPath] = renderEdits(config.Edits)
 	}
+	if config.Port != nil {
+		files[portPath] = renderPort(config.Port)
+	}
 	for path, modules := range grouped {
 		sort.Slice(modules, func(i, j int) bool { return modules[i].ID < modules[j].ID })
 		var out bytes.Buffer
@@ -1101,6 +1111,7 @@ func (p project) validateProjectConfig(config *projectConfig) error {
 		validateEditions(config.Editions, fail)
 	}
 	validateEdits(config, fail)
+	validatePort(config, fail)
 	validateFixedMarkers(config.Editions, quirks, fail)
 	for _, m := range config.Modules {
 		label := m.path + " " + m.ID

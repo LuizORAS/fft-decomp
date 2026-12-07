@@ -25,8 +25,9 @@ import (
 const editionsPath = modulesConfigDir + "/editions.yaml"
 
 // portOption is the option of the native port. An edition that builds it is
-// a program for another machine, not a PS1 disc, so the PS1 commands refuse
-// it, and no function's change lists it.
+// a program for another machine, not a PS1 disc: make build builds it
+// (buildPort), the other commands refuse it, and no function's change lists
+// it.
 const portOption = "PORT"
 
 // editionsFile is target/editions.yaml.
@@ -162,7 +163,8 @@ func validateEditions(editions *editionsFile, fail func(string, ...any)) {
 
 // withEdition returns the project that builds edition name: its options as
 // preprocessor definitions and its outputs under build/<name>/. An empty name
-// is the original disc; the port edition is refused.
+// is the original disc; an edition that builds PORT is refused (make build
+// builds it with buildPort).
 func (p project) withEdition(config *projectConfig, name string) (project, error) {
 	if name == "" {
 		return p, nil
@@ -175,7 +177,7 @@ func (p project) withEdition(config *projectConfig, name string) (project, error
 		return p, fmt.Errorf("unknown edition %q; %s declares %s", name, editionsPath, strings.Join(config.Editions.names(), ", "))
 	}
 	if slices.Contains(edition.Options, portOption) {
-		return p, fmt.Errorf("edition %s builds the native port (option %s), not a PS1 disc; the PS1 commands do not take it", name, portOption)
+		return p, fmt.Errorf("edition %s builds the native port (option %s), not a PS1 disc: make build EDITION=%s builds it, and the PS1 commands do not take it", name, portOption, name)
 	}
 	p.edition = name
 	p.options = slices.Clone(edition.Options)
