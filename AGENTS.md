@@ -7,9 +7,11 @@ assembly, which are `.s` files that assemble to them. The build without an
 edition is that original disc, byte for byte, and stays so. The same source
 also builds editions (`target/editions.yaml`): the Developer's Cut
 (`EDITION=dc`) changes retail behavior behind options, each change beside the
-original code it replaces. The work now is making the C better (names, types,
-structure) without changing a byte of the original, and adding changes under
-the rules of "Changes under an option".
+original code it replaces, and the Enhanced Edition (`port`) builds the
+Developer's Cut as a native program for other machines. The work now is making
+the C better (names, types, structure) without changing a byte of the
+original, adding changes under the rules of "Changes under an option", and the
+port under the rules of "The port".
 
 ## Linked libraries
 
@@ -460,6 +462,39 @@ compiles the original:
   function the original lacks has no place yet: the edition's link refuses
   it. A change to the memory card format, or to a retail behavior players
   rely on, waits for the maintainer's decision.
+
+## The port (`PORT`)
+
+The Enhanced Edition (`port`) is the Developer's Cut built as a native
+program for other machines: its options are the Developer's Cut's and
+`PORT`. It reads the game's data from the player's BIN at run time, so no
+game data enters the repository or the executables. No PS1 edition builds
+`PORT`, so code under it never reaches a disc, and every change still ends
+with both discs byte-identical. The PS1 commands refuse the port edition.
+
+- `PORT` changes how the game runs, never what it does: rules and content
+  are the same in both editions, and a change to them goes under `FIX_BUGS`
+  or `IMPROVEMENTS`. Under `PORT` go the platform (memory, video, sound, CD,
+  pad, card, threads) and the port's own presentation and settings.
+- Game C behind `PORT` follows "Changes under an option": `#ifdef PORT` with
+  the new code and `#else` with the original untouched, one option per
+  conditional, none nested, and a one-line comment above it that cites
+  `QUIRKS.md` when an entry describes the retail code. Code under `FIX_BUGS`
+  or `IMPROVEMENTS` is new, so it is written portable, never with `PORT`
+  inside it. A rewrite the port needs goes under `PORT`, which leaves the
+  Developer's Cut as it is.
+- A function's `change` lists only options a PS1 edition builds. `PORT`
+  changes no disc, so no row lists it and it has no hash. An entry of
+  `QUIRKS.md` the port resolves keeps describing the retail code and ends
+  with "Fixed under `PORT`" and what the port does; whatever is found to work
+  only on the PS1 gets an entry.
+- The platform layer is `src/port/`. Third-party code (our PSY-Z fork) is a
+  git submodule that only the port builds. Code under `PORT` and in
+  `src/port/` may add functions and globals the original lacks; the PS1
+  editions' link still refuses them.
+- Each routine in `.s` gets its portable C twin, `<name>.c` beside it, which
+  only the port compiles and which is tested against the original routine.
+  Its "Hand-written assembly" entry ends "Fixed under `PORT`".
 
 ## Matching levers
 
