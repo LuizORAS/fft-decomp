@@ -81,6 +81,7 @@ remain excluded. Never modify `meta/`.
 | `QUIRKS.md` | Index of retail bugs and code that looks wrong on purpose |
 | `CODEBASE.md` | Architecture guide: disc modules, boot and game loop, engine services, how to find things |
 | `docs/` | Hand-written mechanic pages and guides; `make map` copies them into the map vault |
+| `external/psyz` | Our fork of PSY-Z, the Psy-Q SDK's interface for other machines: a git submodule only the port builds; of its own submodules it needs `external/SDL` |
 | `build/` | Ignored: extracted disc, caches, outputs, scratch work |
 
 | Module | File | Load | Role |
@@ -156,12 +157,17 @@ change under an option also needs `make build EDITION=dc`,
 scenario that shows it (`make scenario`) and `make patch EDITION=dc`.
 
 Every target runs in a fresh `docker run --rm` container of the pinned
-`Dockerfile` image as the host user, with the checkout mounted at `/work`;
-the image is tagged by a checksum of its inputs, built on first use (its last
-layer proves every tool runs) and rebuilt by `make bootstrap`. It holds the
-old GCC `cc1` binaries (native on x86-64, through `qemu-i386` elsewhere), maspsx, mipsel binutils and
-`cpp`, mkpsxiso, asm-differ (`make diff` listings), decomp-permuter, xdelta3 (`make patch`), Go and
-clang-format 22.1.8. CI (`.github/workflows/check.yml`) runs `fmt-check`,
+`Dockerfile` image (its `dev` stage) as the host user, with the checkout
+mounted at `/work`; the image is tagged by a checksum of its inputs, built on
+first use (its last layer proves every tool runs) and rebuilt by
+`make bootstrap`. It holds the old GCC `cc1` binaries (native on x86-64,
+through `qemu-i386` elsewhere), maspsx, mipsel binutils and `cpp`, mkpsxiso,
+asm-differ (`make diff` listings), decomp-permuter, xdelta3 (`make patch`), Go
+and clang-format 22.1.8. The port builds in its `port` stage
+(`make port-image`): the same image, whose GCC 12 builds for Linux x86-64,
+plus its 32-bit libraries, mingw-w64 GCC 12 for Windows 64 and 32-bit, CMake
+and Ninja. CI
+(`.github/workflows/check.yml`) runs `fmt-check`,
 `check-config`, `test`, `decl-check` (also with `EDITION=dc`) and `map` in one
 job and `check`, `build` and `build EDITION=dc` in four module shards,
 without the BIN; `check-config` fails unless the shards' module lists cover
@@ -488,10 +494,10 @@ with both discs byte-identical. The PS1 commands refuse the port edition.
   `QUIRKS.md` the port resolves keeps describing the retail code and ends
   with "Fixed under `PORT`" and what the port does; whatever is found to work
   only on the PS1 gets an entry.
-- The platform layer is `src/port/`. Third-party code (our PSY-Z fork) is a
-  git submodule that only the port builds. Code under `PORT` and in
-  `src/port/` may add functions and globals the original lacks; the PS1
-  editions' link still refuses them.
+- The platform layer is `src/port/`. Third-party code (our PSY-Z fork,
+  `external/psyz`) is a git submodule that only the port builds. Code under
+  `PORT` and in `src/port/` may add functions and globals the original lacks;
+  the PS1 editions' link still refuses them.
 - Each routine in `.s` gets its portable C twin, `<name>.c` beside it, which
   only the port compiles and which is tested against the original routine.
   Its "Hand-written assembly" entry ends "Fixed under `PORT`".

@@ -2,6 +2,9 @@ DOCKER ?= docker
 # The tag follows the image inputs, so editing them rebuilds on the next call.
 IMAGE_TAG := $(shell cat Dockerfile .dockerignore tools/go.mod tools/go.sum 2>/dev/null | cksum | cut -d' ' -f1)
 IMAGE ?= fft-decomp-dev:$(IMAGE_TAG)
+# The port's image: the Dockerfile's port stage, the one above plus the
+# port's compilers, which make port-image builds.
+PORT_IMAGE ?= fft-decomp-port:$(IMAGE_TAG)
 BEAR ?= bear
 EDITOR_CC ?= clang
 PCSX_REDUX ?= /Applications/PCSX-Redux.app/Contents/MacOS/PCSX-Redux
@@ -61,12 +64,21 @@ help: ## Show this help
 
 .PHONY: _docker-build
 _docker-build:
-	$(DOCKER) build --tag $(IMAGE) .
+	$(DOCKER) build --target dev --tag $(IMAGE) .
+
+.PHONY: _docker-build-port
+_docker-build-port:
+	$(DOCKER) build --target port --tag $(PORT_IMAGE) .
 
 # Build the image only when it is missing; `make bootstrap` always rebuilds.
 .PHONY: image
 image:
 	@$(DOCKER) image inspect "$(IMAGE)" >/dev/null 2>&1 || $(MAKE) --no-print-directory _docker-build
+
+# The port's image, likewise built only when it is missing.
+.PHONY: port-image
+port-image:
+	@$(DOCKER) image inspect "$(PORT_IMAGE)" >/dev/null 2>&1 || $(MAKE) --no-print-directory _docker-build-port
 
 .PHONY: image-name
 image-name:

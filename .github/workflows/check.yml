@@ -25,10 +25,12 @@ jobs:
       - uses: docker/setup-buildx-action@v3
 
       # Loaded under the Makefile's image tag, so no target rebuilds it. This
-      # job alone exports the layer cache the check shards import.
+      # job alone exports the layer cache the check shards import. The PS1
+      # commands' stage only: the port's is not built here.
       - uses: docker/build-push-action@v6
         with:
           context: .
+          target: dev
           load: true
           tags: ${{ steps.image.outputs.name }}
           cache-from: type=gha
@@ -72,6 +74,7 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: .
+          target: dev
           load: true
           tags: ${{ steps.image.outputs.name }}
           cache-from: type=gha
