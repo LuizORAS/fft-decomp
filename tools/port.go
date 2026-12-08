@@ -179,11 +179,32 @@ func portSourcesCMake(edition *buildEdition, compiled, pending []string) []byte 
 	return out.Bytes()
 }
 
+// portTargetSelection is make build's PORT_TARGET: the port targets it
+// names, in portTargets' order, or every one when it names none.
+func portTargetSelection(selection string) ([]string, error) {
+	names := strings.Fields(selection)
+	if len(names) == 0 {
+		return portTargets, nil
+	}
+	for _, name := range names {
+		if !slices.Contains(portTargets, name) {
+			return nil, fmt.Errorf("unknown port target %s: the port builds %s", name, strings.Join(portTargets, " and "))
+		}
+	}
+	var targets []string
+	for _, target := range portTargets {
+		if slices.Contains(names, target) {
+			targets = append(targets, target)
+		}
+	}
+	return targets, nil
+}
+
 // buildPort is make build with an edition that builds PORT: the C sources
-// compiled for each port target in build/<edition>/<target>, with PSY-Z and
+// compiled for each of targets in build/<edition>/<target>, with PSY-Z and
 // SDL3, then each source target/port.yaml lists built apart, which must
 // still fail.
-func (p project) buildPort(config *projectConfig, edition *buildEdition) error {
+func (p project) buildPort(config *projectConfig, edition *buildEdition, targets []string) error {
 	for _, file := range []string{psyzCMakeFile, sdlCMakeFile} {
 		if _, err := os.Stat(filepath.Join(p.root, file)); err != nil {
 			return fmt.Errorf("%s is missing: the port builds PSY-Z from the submodule external/psyz and its own submodule external/SDL, which make build EDITION=%s fetches", file, edition.Name)
@@ -216,7 +237,7 @@ func (p project) buildPort(config *projectConfig, edition *buildEdition) error {
 		return err
 	}
 	fmt.Printf("port: %d C sources, %d of them listed in %s\n", len(compiled)+len(pending), len(pending), portPath)
-	for _, target := range portTargets {
+	for _, target := range targets {
 		dir := filepath.Join(out, target)
 		if err := p.configurePort(dir, target, sourcesFile); err != nil {
 			return err

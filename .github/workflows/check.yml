@@ -17,17 +17,17 @@ jobs:
   metadata:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - id: image
         run: echo "name=$(make --no-print-directory image-name)" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
 
       # Loaded under the Makefile's image tag, so no target rebuilds it. This
       # job alone exports the layer cache the check shards import. The PS1
-      # commands' stage only: the port's is not built here.
-      - uses: docker/build-push-action@v6
+      # commands' stage only: the port jobs build the port's.
+      - uses: docker/build-push-action@v7
         with:
           context: .
           target: dev
@@ -36,7 +36,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: build/cache
           key: metadata-${{ hashFiles('Dockerfile', 'tools/**') }}-${{ github.sha }}
@@ -64,14 +64,14 @@ jobs:
           - { name: opening-effect, modules: opening effect }
     name: check (${{ matrix.shard.name }})
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - id: image
         run: echo "name=$(make --no-print-directory image-name)" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
 
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: .
           target: dev
@@ -80,7 +80,7 @@ jobs:
           cache-from: type=gha
 
       # Keyed by commit so every run saves the compile cache it extended.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: build/cache
           key: check-${{ matrix.shard.name }}-${{ hashFiles('Dockerfile', 'tools/**') }}-${{ github.sha }}
@@ -97,3 +97,41 @@ jobs:
       # The Developer's Cut of the same modules: the change guard, the flowed
       # layout, each changed function at its dc_hash and each window's room.
       - run: make build EDITION=dc MODULE="${{ matrix.shard.modules }}"
+
+  # The native port, without the BIN, one job per target: make fetches the
+  # PSY-Z submodule and compiles the game's C sources beside it.
+  port:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [linux32, win32]
+    name: port (${{ matrix.target }})
+    steps:
+      - uses: actions/checkout@v7
+
+      - id: image
+        run: echo "name=$(make --no-print-directory port-image-name)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v4
+
+      # The port stage, loaded under the Makefile's tag, from the metadata
+      # job's cache and its own, which the linux32 job alone exports.
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: port
+          load: true
+          tags: ${{ steps.image.outputs.name }}
+          cache-from: |
+            type=gha
+            type=gha,scope=port
+          cache-to: ${{ matrix.target == 'linux32' && 'type=gha,mode=max,scope=port' || '' }}
+
+      - run: make build EDITION=port PORT_TARGET=${{ matrix.target }}
+
+      # The errors in the CMake and compiler logs, which stay on the runner.
+      - if: failure()
+        run: |
+          dir=build/port/${{ matrix.target }}
+          grep --no-filename --extended-regexp --after-context=2 'CMake Error|: (fatal )?error:' "$dir/configure.log" "$dir/build.log" || true

@@ -114,7 +114,7 @@ make check [MODULE=x]      # compile and compare with target/ hashes; no BIN nee
 make build [MODULE=x]      # link each module whole from its objects and the bytes between them, taking each name another module places from that module's link (a second pass); compare with the original file (function hashes without the BIN, the data bytes then zeros); fail on an image past its RAM window and print each window's room; every module with the BIN also builds the disc in build/disc and checks its sha256
 make build SHIFT=16        # a test disc in build/shift: every module's image opens 16 bytes (break instructions) at its start, MAIN pads to whole sectors and a file that outgrows its sectors moves; fail on a word that changed unexplained (needs the BIN)
 make build EDITION=dc      # an edition of target/editions.yaml (dc: the Developer's Cut): every source preprocessed with its options (-DFIX_BUGS ...), outputs and disc under build/dc; build and check run its change guard first, and build moves everything after a changed function that grows and writes the data edits of its options (see editions.yaml and edits.yaml below); check, warnings, decl-check, diff, checksums, smoke and patch take EDITION too, and the commands that check the original disc refuse it
-make build EDITION=port    # the native port (the edition port), in the port's image: target/'s C sources compiled by CMake for Linux and Windows 32-bit into build/port/<target>, with PSY-Z and SDL3 from external/psyz (fetched when missing), apart from the Psy-Q libraries, whose interface PSY-Z gives, and the routines in assembly; fails on a source that does not compile and on one target/port.yaml lists that does
+make build EDITION=port    # the native port (the edition port), in the port's image: target/'s C sources compiled by CMake for Linux and Windows 32-bit into build/port/<target>, with PSY-Z and SDL3 from external/psyz (fetched when missing), apart from the Psy-Q libraries, whose interface PSY-Z gives, and the routines in assembly; fails on a source that does not compile and on one target/port.yaml lists that does; PORT_TARGET=linux32 (or win32) builds one target
 make patch-check [MODULE=x] # cross-check make build the way the disc was built before the link: each function compiled alone and written over a copy of its original module image, every copy identical, and every module's copy makes the disc in build/patch/disc, sha256 checked (needs the BIN)
 make extract               # extract the BIN (build/checksums/diff do it on demand)
 make checksums             # refresh hashes from the ORIGINAL bytes only (functions and data edits)
@@ -169,13 +169,13 @@ asm-differ (`make diff` listings), decomp-permuter, xdelta3 (`make patch`), Go
 and clang-format 22.1.8. The port builds in its `port` stage
 (`make port-image`): the same image, whose GCC 12 builds for Linux x86-64,
 plus its 32-bit libraries, mingw-w64 GCC 12 for Windows 64 and 32-bit, CMake
-and Ninja. CI
-(`.github/workflows/check.yml`) runs `fmt-check`,
-`check-config`, `test`, `decl-check` (also with `EDITION=dc`) and `map` in one
-job and `check`, `build` and `build EDITION=dc` in four module shards,
-without the BIN; `check-config` fails unless the shards' module lists cover
-every module once. Optional overrides: `JOBS`, `CACHE=0`, `WORK_DIR`,
-`REPORT_ALL=1`, `DURATION` (see the Makefile).
+and Ninja. CI (`.github/workflows/check.yml`) runs `fmt-check`, `check-config`,
+`test`, `decl-check` (also with `EDITION=dc`) and `map` in one job, `check`,
+`build` and `build EDITION=dc` in four module shards, and `build EDITION=port`
+in one job per port target, without the BIN; `check-config` fails unless the
+shards' module lists cover every module once. A pull request merges into
+`main` only when every job passes. Optional overrides: `JOBS`, `CACHE=0`,
+`WORK_DIR`, `REPORT_ALL=1`, `DURATION` (see the Makefile).
 
 ## target/*.yaml
 

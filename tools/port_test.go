@@ -74,6 +74,18 @@ func TestPortSourcesAndEditions(t *testing.T) {
 	}
 }
 
+func TestPortTargetSelection(t *testing.T) {
+	for selection, want := range map[string]string{"": "linux32 win32", "win32": "win32", "win32 linux32": "linux32 win32", " linux32 ": "linux32"} {
+		targets, err := portTargetSelection(selection)
+		if got := strings.Join(targets, " "); err != nil || got != want {
+			t.Fatalf("%q: %q %v, want %q", selection, got, err, want)
+		}
+	}
+	if _, err := portTargetSelection("linux32 linux64"); err == nil || !strings.Contains(err.Error(), "unknown port target linux64: the port builds linux32 and win32") {
+		t.Fatalf("unknown target: %v", err)
+	}
+}
+
 func TestValidatePort(t *testing.T) {
 	cases := []struct {
 		name    string

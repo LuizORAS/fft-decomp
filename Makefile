@@ -98,6 +98,10 @@ port-submodules:
 image-name:
 	@echo "$(IMAGE)"
 
+.PHONY: port-image-name
+port-image-name:
+	@echo "$(PORT_IMAGE)"
+
 .PHONY: bootstrap
 bootstrap: _docker-build ## Rebuild the Docker image, check-config, and extract scus-94221.bin if present
 	@$(TOOLS) check-config
@@ -109,9 +113,9 @@ extract: image ## Extract scus-94221.bin (automatic for build, patch-check and c
 	@$(TOOLS) extract
 
 .PHONY: build
-build: $(if $(PORT_BUILD),port-image port-submodules,image) ## Link each module whole from its objects and the bytes between them, taking each name another module places from that module's link, compare with the original (function hashes without the BIN), fail on an image past its RAM window and print each window's room; every module with the BIN also builds the disc in build/disc (MODULE=x); SHIFT=N links a test disc with every module N bytes up in build/shift and checks every word against the original (needs the BIN); EDITION=E builds that edition of target/editions.yaml in build/E; EDITION=port builds the native port in build/port with CMake, in the port's image
+build: $(if $(PORT_BUILD),port-image port-submodules,image) ## Link each module whole from its objects and the bytes between them, taking each name another module places from that module's link, compare with the original (function hashes without the BIN), fail on an image past its RAM window and print each window's room; every module with the BIN also builds the disc in build/disc (MODULE=x); SHIFT=N links a test disc with every module N bytes up in build/shift and checks every word against the original (needs the BIN); EDITION=E builds that edition of target/editions.yaml in build/E; EDITION=port builds the native port in build/port with CMake, in the port's image, for each target or those PORT_TARGET names (linux32, win32)
 	@if [ -z "$(PORT_BUILD)" ] && [ -f scus-94221.bin ]; then $(MAKE) --no-print-directory extract; fi
-	@$(if $(PORT_BUILD),$(PORT_TOOLS),$(TOOLS)) build $(if $(strip $(MODULE)),--module="$(MODULE)") $(if $(strip $(SHIFT)),--shift="$(SHIFT)") $(EDITION_ARG)
+	@$(if $(PORT_BUILD),$(PORT_TOOLS),$(TOOLS)) build $(if $(strip $(MODULE)),--module="$(MODULE)") $(if $(strip $(SHIFT)),--shift="$(SHIFT)") $(EDITION_ARG) $(if $(strip $(PORT_TARGET)),--port-target="$(PORT_TARGET)")
 
 # make patch builds the whole edition first, so that the patch gives the
 # disc the tree builds.

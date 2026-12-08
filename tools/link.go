@@ -1041,11 +1041,12 @@ func (p project) buildCommand(args []string) error {
 	selection := flags.String("module", "", "modules to build (default: all, and the disc)")
 	shift := flags.Uint("shift", 0, "bytes every module's image opens at its start, a multiple of 16: a test disc in build/shift (needs the BIN)")
 	edition := flags.String("edition", "", "edition of target/editions.yaml to build, under build/<edition> (default: the original disc)")
+	portTarget := flags.String("port-target", "", "with an edition that builds PORT, the port targets to build (default: all)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
-		return errors.New("usage: tools build [--module=M] [--shift=N] [--edition=E]")
+		return errors.New("usage: tools build [--module=M] [--shift=N] [--edition=E] [--port-target=T]")
 	}
 	if *shift != 0 && *edition != "" {
 		return errors.New("make build takes SHIFT=N or EDITION=E, not both: the shifted test disc is the original's")
@@ -1058,7 +1059,14 @@ func (p project) buildCommand(args []string) error {
 		if *selection != "" {
 			return fmt.Errorf("edition %s builds the native port, which takes every module: drop MODULE", port.Name)
 		}
-		return p.buildPort(config, port)
+		targets, err := portTargetSelection(*portTarget)
+		if err != nil {
+			return err
+		}
+		return p.buildPort(config, port, targets)
+	}
+	if *portTarget != "" {
+		return errors.New("PORT_TARGET picks targets of the native port: it takes an edition that builds PORT")
 	}
 	if p, err = p.withEdition(config, *edition); err != nil {
 		return err
