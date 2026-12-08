@@ -5,7 +5,9 @@
 // sources the port cannot compile yet, each with the reason; the build fails
 // on any other source that does not compile and on a listed one that does.
 // Then each function row whose C it compiles gets its own copy of its
-// source's object, with its names bound (port_link.go).
+// source's object, with its names bound (port_link.go), and the fault
+// handler of the PS1's memory is tested over the game's code
+// (port_memory.go).
 package main
 
 import (
@@ -13,6 +15,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,6 +38,18 @@ const (
 	psyzCMakeFile  = "external/psyz/psyz/CMakeLists.txt"
 	sdlCMakeFile   = "external/psyz/external/SDL/CMakeLists.txt"
 )
+
+// skipPortPlatform answers a walk of the sources for src/port/, the port's
+// own platform code, which only its CMake project compiles: the checks of
+// the game's C skip it.
+func skipPortPlatform(root, path string, entry fs.DirEntry) error {
+	if entry.IsDir() {
+		if relative, err := filepath.Rel(root, path); err == nil && filepath.ToSlash(relative) == portCMakeDir {
+			return filepath.SkipDir
+		}
+	}
+	return nil
+}
 
 // portTargets are the machines the port builds for.
 var portTargets = []string{"linux32", "win32"}
@@ -206,7 +221,8 @@ func portTargetSelection(selection string) ([]string, error) {
 // compiled for each of targets in build/<edition>/<target>, with PSY-Z and
 // SDL3, then each source target/port.yaml lists built apart, which must
 // still fail, then the copy of its object each compiled function row gets,
-// with its names bound (bindPort), and the traps.
+// with its names bound (bindPort), the traps, and the test of the fault
+// handler (testPortMemory).
 func (p project) buildPort(config *projectConfig, edition *buildEdition, targets []string) error {
 	for _, file := range []string{psyzCMakeFile, sdlCMakeFile} {
 		if _, err := os.Stat(filepath.Join(p.root, file)); err != nil {
@@ -277,6 +293,9 @@ func (p project) buildPort(config *projectConfig, edition *buildEdition, targets
 		fmt.Printf("port %s: without a body yet: %d Psy-Q functions, %d routines in assembly, %d functions of pending sources (%s)\n",
 			target, len(link.waiting[portWaitsPSYZ]), len(link.waiting[portWaitsTwin]), len(link.waiting[portWaitsPending]),
 			p.relative(filepath.Join(dir, "link", "report.txt")))
+		if err := p.testPortMemory(dir, target, jobs); err != nil {
+			return err
+		}
 	}
 	return nil
 }

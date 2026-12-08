@@ -21,16 +21,20 @@ add_subdirectory(${FFT_ROOT}/external/psyz/psyz psyz)
 # The game compiles as gnu89 with the project's headers alone, and as the
 # PS1 build runs it: char unsigned and common symbols (the PS1 compiler's
 # flags), signed overflow wrapping (the R3000's arithmetic), no strict
-# aliasing (the code views one storage through several types) and, on
-# Windows, GCC's bit-field layout, which the size asserts check. Each global
-# is its PS1 address, a constant in the instruction, so the code is not
-# position-independent (on Linux, GCC's default).
+# aliasing (the code views one storage through several types), a null test
+# kept after a read through its pointer (GCC 2.6.3 had no pass that deletes
+# it; the game tests some pointers after reading through them, and a read
+# through a null pointer reads the kernel area, which memory.c gives it)
+# and, on Windows, GCC's bit-field layout, which the size asserts check.
+# Each global is its PS1 address, a constant in the instruction, so the code
+# is not position-independent (on Linux, GCC's default).
 function(fft_port_game target)
     set_target_properties(${target} PROPERTIES C_STANDARD 90 C_EXTENSIONS ON)
     target_include_directories(${target} PRIVATE ${FFT_ROOT}/include)
     target_compile_definitions(${target} PRIVATE ${FFT_PORT_OPTIONS})
     target_compile_options(${target} PRIVATE
-        -undef -nostdinc -funsigned-char -fwrapv -fno-strict-aliasing -fcommon)
+        -undef -nostdinc -funsigned-char -fwrapv -fno-strict-aliasing -fcommon
+        -fno-delete-null-pointer-checks -fno-isolate-erroneous-paths-dereference)
     if(WIN32)
         target_compile_options(${target} PRIVATE -mno-ms-bitfields)
     else()
@@ -53,3 +57,38 @@ endif()
 # with it, called or taken by address.
 add_library(fft_traps OBJECT EXCLUDE_FROM_ALL ${CMAKE_BINARY_DIR}/link/traps.c)
 fft_port_game(fft_traps)
+
+# The port's platform layer: the PS1's memory (memory.c), in C99 with the
+# system's headers.
+function(fft_port_platform target)
+    set_target_properties(${target} PROPERTIES C_STANDARD 99 C_EXTENSIONS ON)
+    target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_options(${target} PRIVATE -Wall)
+    if(NOT WIN32)
+        target_compile_options(${target} PRIVATE -fno-pie)
+    endif()
+endfunction()
+
+add_library(fft_platform STATIC memory.c)
+fft_port_platform(fft_platform)
+
+# A program of the port: the PS1's RAM lies at 2 GiB, which a 32-bit Windows
+# program addresses only when large address aware, and it loads at a fixed
+# base, which Linux gives a program that is not position-independent and
+# Windows one without the dynamic base.
+function(fft_port_program target)
+    if(WIN32)
+        target_link_options(${target} PRIVATE -Wl,--large-address-aware -Wl,--disable-dynamicbase)
+    else()
+        target_link_options(${target} PRIVATE -no-pie)
+    endif()
+endfunction()
+
+# The test of memory.c, over the forms of memory access through a register
+# in the game's objects, which make build EDITION=port writes to
+# test/memory_forms.h.
+add_executable(fft_memory_test EXCLUDE_FROM_ALL test/memory_test.c)
+fft_port_platform(fft_memory_test)
+target_include_directories(fft_memory_test PRIVATE ${CMAKE_BINARY_DIR}/test)
+target_link_libraries(fft_memory_test PRIVATE fft_platform)
+fft_port_program(fft_memory_test)

@@ -130,8 +130,11 @@ jobs:
 
       - run: make build EDITION=port PORT_TARGET=${{ matrix.target }}
 
-      # The errors in the CMake and compiler logs, which stay on the runner.
+      # The errors in the CMake and compiler logs and the memory test's
+      # output, which stay on the runner.
       - if: failure()
         run: |
           dir=build/port/${{ matrix.target }}
-          grep --no-filename --extended-regexp --after-context=2 'CMake Error|: (fatal )?error:' "$dir/configure.log" "$dir/build.log" || true
+          grep --no-filename --no-messages --extended-regexp --after-context=2 'CMake Error|: (fatal )?error:' \
+            "$dir/configure.log" "$dir/build.log" "$dir/memory_test.log" || true
+          cat "$dir/fft_memory_test.out" 2>/dev/null || true

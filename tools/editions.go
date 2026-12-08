@@ -224,10 +224,10 @@ var (
 )
 
 // validateConditionals checks every #if, #ifdef, #ifndef and #elif of the C
-// sources and headers: each name it tests is one the code #defines (a header
-// guard, NULL) or an option of target/editions.yaml, an option is tested only
-// as defined or not (#ifdef, #ifndef, defined()), never as a value, and no
-// code #defines an option.
+// sources and headers, apart from the port's platform code: each name it
+// tests is one the code #defines (a header guard, NULL) or an option of
+// target/editions.yaml, an option is tested only as defined or not (#ifdef,
+// #ifndef, defined()), never as a value, and no code #defines an option.
 func validateConditionals(root string, editions *editionsFile) error {
 	type test struct {
 		where string
@@ -239,6 +239,9 @@ func validateConditionals(root string, editions *editionsFile) error {
 	for _, dir := range []string{"src", "include"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
+				return err
+			}
+			if err := skipPortPlatform(root, path, entry); err != nil {
 				return err
 			}
 			extension := filepath.Ext(path)
