@@ -22,7 +22,9 @@ add_subdirectory(${FFT_ROOT}/external/psyz/psyz psyz)
 # PS1 build runs it: char unsigned and common symbols (the PS1 compiler's
 # flags), signed overflow wrapping (the R3000's arithmetic), no strict
 # aliasing (the code views one storage through several types) and, on
-# Windows, GCC's bit-field layout, which the size asserts check.
+# Windows, GCC's bit-field layout, which the size asserts check. Each global
+# is its PS1 address, a constant in the instruction, so the code is not
+# position-independent (on Linux, GCC's default).
 function(fft_port_game target)
     set_target_properties(${target} PROPERTIES C_STANDARD 90 C_EXTENSIONS ON)
     target_include_directories(${target} PRIVATE ${FFT_ROOT}/include)
@@ -31,6 +33,8 @@ function(fft_port_game target)
         -undef -nostdinc -funsigned-char -fwrapv -fno-strict-aliasing -fcommon)
     if(WIN32)
         target_compile_options(${target} PRIVATE -mno-ms-bitfields)
+    else()
+        target_compile_options(${target} PRIVATE -fno-pie)
     endif()
 endfunction()
 
@@ -43,3 +47,9 @@ if(FFT_PORT_PENDING)
     add_library(fft_pending OBJECT EXCLUDE_FROM_ALL ${FFT_PORT_PENDING})
     fft_port_game(fft_pending)
 endif()
+
+# The traps make build EDITION=port writes from target/ once the game is
+# compiled: one for each function a module names in a module never in RAM
+# with it, called or taken by address.
+add_library(fft_traps OBJECT EXCLUDE_FROM_ALL ${CMAKE_BINARY_DIR}/link/traps.c)
+fft_port_game(fft_traps)

@@ -4,6 +4,8 @@
 // and SDL3 from the submodule external/psyz. target/port.yaml lists the
 // sources the port cannot compile yet, each with the reason; the build fails
 // on any other source that does not compile and on a listed one that does.
+// Then each function row whose C it compiles gets its own copy of its
+// source's object, with its names bound (port_link.go).
 package main
 
 import (
@@ -203,7 +205,8 @@ func portTargetSelection(selection string) ([]string, error) {
 // buildPort is make build with an edition that builds PORT: the C sources
 // compiled for each of targets in build/<edition>/<target>, with PSY-Z and
 // SDL3, then each source target/port.yaml lists built apart, which must
-// still fail.
+// still fail, then the copy of its object each compiled function row gets,
+// with its names bound (bindPort), and the traps.
 func (p project) buildPort(config *projectConfig, edition *buildEdition, targets []string) error {
 	for _, file := range []string{psyzCMakeFile, sdlCMakeFile} {
 		if _, err := os.Stat(filepath.Join(p.root, file)); err != nil {
@@ -239,6 +242,14 @@ func (p project) buildPort(config *projectConfig, edition *buildEdition, targets
 	fmt.Printf("port: %d C sources, %d of them listed in %s\n", len(compiled)+len(pending), len(pending), portPath)
 	for _, target := range targets {
 		dir := filepath.Join(out, target)
+		// The traps' source, which bindPort writes after the build, is one of
+		// the project's from its configure step on.
+		traps := filepath.Join(dir, "link", "traps.c")
+		if _, err := os.Stat(traps); err != nil {
+			if err := writeFileIfChanged(traps, portTrapsSource("", nil)); err != nil {
+				return err
+			}
+		}
 		if err := p.configurePort(dir, target, sourcesFile); err != nil {
 			return err
 		}
@@ -253,8 +264,19 @@ func (p project) buildPort(config *projectConfig, edition *buildEdition, targets
 		if err := p.checkPortPending(dir, target, pending, jobs); err != nil {
 			return err
 		}
-		fmt.Printf("port %s: %s, with PSY-Z and SDL3; the %d sources %s lists still fail\n",
-			target, p.relative(filepath.Join(dir, "libfft.a")), len(pending), portPath)
+		link, err := p.bindPort(config, dir, listed, jobs)
+		if err != nil {
+			return err
+		}
+		if failed, err := p.runPortBuild(dir, "traps.log", jobs, "fft_traps"); err != nil || len(failed) > 0 {
+			return fmt.Errorf("port %s: the traps do not compile (%s): %v", target, p.relative(filepath.Join(dir, "traps.log")), err)
+		}
+		fmt.Printf("port %s: compiled with PSY-Z and SDL3, and the %d sources %s lists still fail\n", target, len(pending), portPath)
+		fmt.Printf("port %s: %d function copies in %s (%d under their module's name), %d globals at their PS1 addresses, %d traps\n",
+			target, link.copies, p.relative(filepath.Join(dir, "rows")), link.qualified, len(link.labels), len(link.traps))
+		fmt.Printf("port %s: without a body yet: %d Psy-Q functions, %d routines in assembly, %d functions of pending sources (%s)\n",
+			target, len(link.waiting[portWaitsPSYZ]), len(link.waiting[portWaitsTwin]), len(link.waiting[portWaitsPending]),
+			p.relative(filepath.Join(dir, "link", "report.txt")))
 	}
 	return nil
 }

@@ -1335,8 +1335,14 @@ through headers.
   is ever in RAM with WORLD. Of the 93 WORLD functions that name one, 70 are
   unreachable from code that runs; the other 23 are reached only through the
   menu tables WORLD copied from BATTLE or the text thread. With WORLD loaded
-  each address lies inside WLDCORE code or WORLD data, never on the routine,
-  so no working path depends on them.
+  none lies on the routine or global it names: 59 lie inside WLDCORE code,
+  one inside WORLD code, one on the entry of
+  `wldcore_sound_novel_add_counter_delta` (that of
+  `battle_unit_get_facing_quadrant_by_runtime_id`), 54 in WORLD's or
+  WLDCORE's data and two (JOBSTTS's and SMALL's entry points) past both
+  images, so no working path depends on them. Fixed under `PORT`: a call to
+  one of these routines stops the game with its name, and the globals keep
+  their addresses.
 - `helpmenu_menu_run_battle_help` and `helpmenu_menu_run_require_help` test
   `g_helpmenu_selected_unit_panel_mode`, a fixed halfword at 0x801ce8fe in the
   companion window: BUNIT's `g_bunit_panel_selected_billboard` + 2 while BUNIT

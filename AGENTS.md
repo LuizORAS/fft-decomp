@@ -114,7 +114,7 @@ make check [MODULE=x]      # compile and compare with target/ hashes; no BIN nee
 make build [MODULE=x]      # link each module whole from its objects and the bytes between them, taking each name another module places from that module's link (a second pass); compare with the original file (function hashes without the BIN, the data bytes then zeros); fail on an image past its RAM window and print each window's room; every module with the BIN also builds the disc in build/disc and checks its sha256
 make build SHIFT=16        # a test disc in build/shift: every module's image opens 16 bytes (break instructions) at its start, MAIN pads to whole sectors and a file that outgrows its sectors moves; fail on a word that changed unexplained (needs the BIN)
 make build EDITION=dc      # an edition of target/editions.yaml (dc: the Developer's Cut): every source preprocessed with its options (-DFIX_BUGS ...), outputs and disc under build/dc; build and check run its change guard first, and build moves everything after a changed function that grows and writes the data edits of its options (see editions.yaml and edits.yaml below); check, warnings, decl-check, diff, checksums, smoke and patch take EDITION too, and the commands that check the original disc refuse it
-make build EDITION=port    # the native port (the edition port), in the port's image: target/'s C sources compiled by CMake for Linux and Windows 32-bit into build/port/<target>, with PSY-Z and SDL3 from external/psyz (fetched when missing), apart from the Psy-Q libraries, whose interface PSY-Z gives, and the routines in assembly; fails on a source that does not compile and on one target/port.yaml lists that does; PORT_TARGET=linux32 (or win32) builds one target
+make build EDITION=port    # the native port (the edition port), in the port's image: target/'s C sources compiled by CMake for Linux and Windows 32-bit into build/port/<target>, with PSY-Z and SDL3 from external/psyz (fetched when missing), apart from the Psy-Q libraries, whose interface PSY-Z gives, and the routines in assembly; fails on a source that does not compile and on one target/port.yaml lists that does; then gives each function row whose C it compiles its own copy of its source's object, its names bound as the PS1 link binds them (build/port/<target>/rows), and writes in build/port/<target>/link each global that code uses at its PS1 address (globals.ld), a trap for each function a module names in a module never in RAM with it (traps.c) and what has no body in the port yet (report.txt); PORT_TARGET=linux32 (or win32) builds one target
 make patch-check [MODULE=x] # cross-check make build the way the disc was built before the link: each function compiled alone and written over a copy of its original module image, every copy identical, and every module's copy makes the disc in build/patch/disc, sha256 checked (needs the BIN)
 make extract               # extract the BIN (build/checksums/diff do it on demand)
 make checksums             # refresh hashes from the ORIGINAL bytes only (functions and data edits)
@@ -517,6 +517,16 @@ with both discs byte-identical. The PS1 commands refuse the port edition;
   layout (`-mno-ms-bitfields`), which the size asserts check.
   The Psy-Q libraries' interface comes from PSY-Z, so their sources stay out
   of the port.
+- The port links every module into one program, which the PS1 never held at
+  once. Each function row of `target/` whose C the port compiles gets its
+  own copy of its source's object, each name bound as the PS1 link binds it
+  for that row, so a shared source keeps each module's globals. A name that
+  means one thing in the game keeps it; a function name in several modules
+  takes its module's (`world.sound_queue_sfx_confirm`), and a global with
+  several addresses the module that gives it, with the address where one
+  module gives two. Each global is its PS1 address, a constant in the
+  instruction (no position-independent code), and a function of a module
+  never in RAM with the caller binds to a trap that stops the game.
 - Each routine in `.s` gets its portable C twin, `<name>.c` beside it, which
   only the port compiles and which is tested against the original routine.
   Its "Hand-written assembly" entry ends "Fixed under `PORT`".
