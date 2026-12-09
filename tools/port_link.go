@@ -7,10 +7,17 @@
 // module's globals. A function name in several modules takes its module's
 // (qualifiedName) and a global with several addresses the module whose row
 // gives the address, and the address too where one module gives two; every
-// other name stays the source's. Each global is its PS1 address, which the
-// link defines (link/globals.ld), and a function a module names in a module
-// never in RAM with it binds to a trap that stops the game when called
-// (link/traps.c).
+// other name stays the source's, save MAIN's main (main.main: main is the
+// port's). Each global is its PS1 address, which the link defines
+// (link/globals.ld), and a function a module names in a module never in RAM
+// with it binds to a trap that stops the game when called (link/traps.c). A
+// Psy-Q function binds to PSY-Z's of that name, to the one PSY-Z gives
+// under a name of its own, or to the system's C library's where PSY-Z leaves
+// it to it; a function the port has no body for yet binds to a stop that
+// names it (link/traps.c). Each copy's code goes into one section between
+// two marks, so that the program knows the game's code, and link/native.c
+// gives the loader each row's function; make build links the copies
+// (link/objects.rsp) into the program.
 package main
 
 import (
@@ -18,14 +25,17 @@ import (
 	"bytes"
 	"debug/elf"
 	"debug/pe"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -82,8 +92,10 @@ func newPortBinder(config *projectConfig) *portBinder {
 
 // nativeName is a function row's name in the port: its own when no other
 // module has a function of that name, its module's qualified one otherwise.
+// MAIN's main, which the PS1's start-up calls, is main.main: main is the
+// port's (src/port/main.c), which calls it.
 func (binder *portBinder) nativeName(module, name string) string {
-	if len(binder.modules[name]) == 1 {
+	if len(binder.modules[name]) == 1 && name != "main" {
 		return name
 	}
 	return qualifiedName(module, name)
@@ -228,13 +240,21 @@ func portTrapSymbol(caller, name string) string {
 	return "trap." + qualifiedName(caller, name)
 }
 
+// portTrapSymbol's kin: the stop for a call to native, a function the port
+// has no body for yet.
+func portStopSymbol(native string) string {
+	return "missing." + native
+}
+
 // portObject is one compiled object's global symbols by C name: those it
-// defines, those it uses, and those its code calls or jumps to.
+// defines, those it uses, and those its code calls or jumps to; and its
+// sections of code.
 type portObject struct {
 	prefix  string // what the object puts before a C name: "_" in 32-bit COFF
 	defined []string
 	used    []string
 	called  map[string]bool
+	code    []string
 }
 
 // readPortObject reads an ELF (Linux) or COFF (Windows) object.
@@ -259,6 +279,8 @@ func readPortObject(path string) (*portObject, error) {
 	}
 	sort.Strings(object.defined)
 	sort.Strings(object.used)
+	sort.Strings(object.code)
+	object.code = slices.Compact(object.code)
 	return object, nil
 }
 
@@ -284,6 +306,9 @@ func readELFPortObject(r io.ReaderAt) (*portObject, error) {
 		}
 	}
 	for _, section := range file.Sections {
+		if section.Flags&elf.SHF_EXECINSTR != 0 {
+			object.code = append(object.code, section.Name)
+		}
 		if section.Type != elf.SHT_REL {
 			continue
 		}
@@ -306,6 +331,7 @@ func readCOFFPortObject(r io.ReaderAt) (*portObject, error) {
 	const (
 		classExternal = 2    // IMAGE_SYM_CLASS_EXTERNAL
 		relocRel32    = 0x14 // IMAGE_REL_I386_REL32
+		sectionCode   = 0x20 // IMAGE_SCN_CNT_CODE
 	)
 	file, err := pe.NewFile(r)
 	if err != nil {
@@ -331,6 +357,9 @@ func readCOFFPortObject(r io.ReaderAt) (*portObject, error) {
 		index += int(symbol.NumberOfAuxSymbols)
 	}
 	for _, section := range file.Sections {
+		if section.Characteristics&sectionCode != 0 {
+			object.code = append(object.code, section.Name)
+		}
 		for _, reloc := range section.Relocs {
 			if reloc.Type != relocRel32 || int(reloc.SymbolTableIndex) >= len(names) {
 				continue
@@ -356,23 +385,122 @@ type portLink struct {
 	qualified int // copies under their module's name
 	labels    map[string]uint32
 	traps     map[string]string // symbol: what the trap says
+	stops     map[string]string // symbol: what the stop says
 	waiting   map[string][]string
+	psyq      map[string][]string // the Psy-Q functions bound each way
 	runtime   []string
+	functions []string        // the copies' functions, by their names in the port
+	game      map[string]bool // every name the copies define
 }
 
-// Kinds of calls whose bodies are not in the port yet, for the report.
+// Kinds of calls whose bodies are not in the port yet, each a stop, for the
+// report, and what the stop says of the function.
 const (
-	portWaitsPSYZ    = "Psy-Q functions, which PSY-Z gives (C4)"
+	portWaitsPSYZ    = "Psy-Q functions PSY-Z does not give yet (C4)"
 	portWaitsTwin    = "routines in assembly, which wait for their C twins (C1, C2)"
 	portWaitsPending = "functions of the sources " + portPath + " lists (C3)"
 )
 
+var portStopSays = map[string]string{
+	portWaitsPSYZ:    "a Psy-Q function PSY-Z does not give yet (C4)",
+	portWaitsTwin:    "a routine in assembly whose C twin the port does not have yet (C1, C2)",
+	portWaitsPending: "a function of a source " + portPath + " lists (C3)",
+}
+
+// The ways a Psy-Q function binds, for the report.
+const (
+	portPsyqPSYZ    = "Psy-Q functions PSY-Z gives"
+	portPsyqRenamed = "Psy-Q functions PSY-Z gives under names of its own"
+	portPsyqSystem  = "Psy-Q functions of the C library, which PSY-Z leaves to the system's"
+)
+
+// portPSYZNames are the Psy-Q functions PSY-Z gives under names of its own,
+// to which its headers turn the SDK's: the BIOS's files (psyz/system.h) and
+// the critical sections, whose names Windows takes (kernel.h). The game
+// includes include/psx, not those headers, so the link turns them.
+var portPSYZNames = map[string]string{
+	"open": "psyz_open", "close": "psyz_close", "lseek": "psyz_lseek", "read": "psyz_read", "write": "psyz_write",
+	"ioctl": "psyz_ioctl", "undelete": "psyz_undelete", "_get_errno": "psyz_get_errno",
+	"EnterCriticalSection": "PS1_EnterCriticalSection", "ExitCriticalSection": "PS1_ExitCriticalSection",
+}
+
+// portSystemC are the Psy-Q functions of the C library that PSY-Z leaves to
+// the system's, the same functions.
+var portSystemC = []string{"memcpy", "memmove", "memset", "strcat", "strcmp", "strcpy", "strlen", "sprintf"}
+
+// psyqBinding is what a call to the Psy-Q function name binds to, and how:
+// PSY-Z's function of that name, the one PSY-Z gives under a name of its
+// own, or the system's C library's; no way when the port has none of them,
+// and the call binds to a stop. A Psy-Q function never binds to a system
+// function of its name otherwise: the game's open, read and write are the
+// BIOS's, on the memory card's files, and the C library's csqrt is a
+// complex root.
+func psyqBinding(name string, psyz map[string]bool) (target, way string) {
+	switch {
+	case psyz[name]:
+		return name, portPsyqPSYZ
+	case portPSYZNames[name] != "":
+		return portPSYZNames[name], portPsyqRenamed
+	case slices.Contains(portSystemC, name):
+		return name, portPsyqSystem
+	}
+	return "", ""
+}
+
+// The libraries of the port's program that CMake builds in a target's
+// directory, whose names no name of the game's may take.
+const (
+	portPSYZLibrary = "psyz/libpsyz.a"
+	portSDLLibrary  = "psyz/sdl/libSDL3.a"
+)
+
+// readArchiveSymbols is the set of C names an archive's members define, from
+// its GNU symbol index (the member "/", which ranlib writes first), with
+// prefix, what the target puts before a C name, taken off.
+func readArchiveSymbols(path, prefix string) (map[string]bool, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	header := make([]byte, 8+60)
+	if _, err := io.ReadFull(file, header); err != nil || string(header[:8]) != "!<arch>\n" {
+		return nil, fmt.Errorf("%s: no archive", path)
+	}
+	size, err := strconv.Atoi(strings.TrimSpace(string(header[8+48 : 8+58])))
+	if strings.TrimRight(string(header[8:8+16]), " ") != "/" || err != nil || size < 4 {
+		return nil, fmt.Errorf("%s: no symbol index", path)
+	}
+	index := make([]byte, size)
+	if _, err := io.ReadFull(file, index); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	count := int(binary.BigEndian.Uint32(index))
+	if 4+4*count > size {
+		return nil, fmt.Errorf("%s: a symbol index of %d names in %d bytes", path, count, size)
+	}
+	names := strings.Split(string(index[4+4*count:]), "\x00")
+	if len(names) < count {
+		return nil, fmt.Errorf("%s: a symbol index of %d names holds %d", path, count, len(names))
+	}
+	symbols := map[string]bool{}
+	for _, name := range names[:count] {
+		if cname, ok := strings.CutPrefix(name, prefix); ok {
+			symbols[cname] = true
+		}
+	}
+	return symbols, nil
+}
+
 // bindPort gives each function row whose source compiled its own copy of the
 // source's object in dir/rows/<module>/<name>.o, with the names bound for
-// that row, and writes dir/link: the globals at their PS1 addresses
-// (globals.ld), the traps (traps.c) and what still has no body (report.txt).
-// It fails on a name that nothing binds, on a call bound to a global, and on
-// a name two copies define.
+// that row and its code in the game's section, and writes dir/link: the
+// globals at their PS1 addresses (globals.ld), the traps and the stops
+// (traps.c), each row's function and the marks around the game's code
+// (native.c), the copies the program links (objects.rsp) and what still has
+// no body (report.txt). It fails on a name that nothing binds, on a call
+// bound to a global, on a name two copies define and on one of the game's
+// that PSY-Z or SDL3 defines.
 func (p project) bindPort(config *projectConfig, dir string, pending map[string]bool, jobs int) (*portLink, error) {
 	objectSources, err := p.portObjectSources(dir)
 	if err != nil {
@@ -408,8 +536,21 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 	if err != nil {
 		return nil, err
 	}
+	prefix := ""
+	if len(rows) > 0 {
+		prefix = read[rows[0].source].prefix
+	}
+	psyz, err := readArchiveSymbols(filepath.Join(dir, portPSYZLibrary), prefix)
+	if err != nil {
+		return nil, err
+	}
+	sdl, err := readArchiveSymbols(filepath.Join(dir, portSDLLibrary), prefix)
+	if err != nil {
+		return nil, err
+	}
 	binder := newPortBinder(config)
-	link := &portLink{labels: map[string]uint32{}, traps: map[string]string{}, waiting: map[string][]string{}}
+	link := &portLink{labels: map[string]uint32{}, traps: map[string]string{}, stops: map[string]string{},
+		waiting: map[string][]string{}, psyq: map[string][]string{}, game: map[string]bool{}}
 	var problems []string
 	bound := make([]map[string]portBinding, len(rows))
 	var data []portBinding
@@ -464,12 +605,15 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 	}
 	copies := make([]portObjectCopy, len(rows))
 	waiting := map[string]map[string]bool{}
+	psyqWays := map[string]map[string]bool{}
+	sections := portGameSections(prefix != "")
 	for index, row := range rows {
 		object := read[row.source]
 		native := binder.nativeName(row.module.ID, row.f.Name)
 		if native != row.f.Name {
 			link.qualified++
 		}
+		link.functions = append(link.functions, native)
 		by := row.module.ID + " " + row.f.Name
 		renames := map[string]string{}
 		if symbol := row.f.sourceSymbol(); symbol != native {
@@ -477,10 +621,10 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 		}
 		for _, name := range object.defined {
 			if name == row.f.sourceSymbol() {
-				define(native, by)
-			} else {
-				define(name, by)
+				name = native
 			}
+			define(name, by)
+			link.game[name] = true
 		}
 		for name, binding := range bound[index] {
 			var target string
@@ -488,13 +632,33 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 			case portFunction:
 				target = binder.nativeName(binding.module, binding.name)
 				callee := config.byID[binding.module].function(binding.name)
+				kind := ""
 				switch source := config.byID[binding.module].sourceOf(callee); {
 				case strings.HasPrefix(source, psyqLibraryDir):
-					addWaiting(waiting, portWaitsPSYZ, target)
+					bound, way := psyqBinding(binding.name, psyz)
+					switch way {
+					case "":
+						kind, target = portWaitsPSYZ, binding.name
+					case portPsyqRenamed:
+						if !psyz[bound] {
+							problems = append(problems, fmt.Sprintf("%s calls %s, which PSY-Z gives as %s, but %s defines no %s",
+								row.module.ID, binding.name, bound, portPSYZLibrary, bound))
+						}
+						addWaiting(psyqWays, way, binding.name+": "+bound)
+						target = bound
+					default:
+						addWaiting(psyqWays, way, binding.name)
+						target = bound
+					}
 				case callee.Asm != "":
-					addWaiting(waiting, portWaitsTwin, target)
+					kind = portWaitsTwin
 				case pending[source]:
-					addWaiting(waiting, portWaitsPending, target)
+					kind = portWaitsPending
+				}
+				if kind != "" {
+					addWaiting(waiting, kind, target)
+					link.stops[portStopSymbol(target)] = fmt.Sprintf("the game called %s, %s", target, portStopSays[kind])
+					target = portStopSymbol(target)
 				}
 			case portData:
 				target = labels[binding]
@@ -509,9 +673,10 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 			}
 		}
 		copies[index] = portObjectCopy{
-			object:  objects[row.source],
-			copy:    filepath.Join(dir, "rows", row.module.ID, row.f.Name+".o"),
-			renames: portRenameLines(object.prefix, renames),
+			object:   objects[row.source],
+			copy:     filepath.Join(dir, "rows", row.module.ID, row.f.Name+".o"),
+			renames:  portRenameLines(object.prefix, renames),
+			sections: portSectionLines(object.code, sections[1]),
 		}
 	}
 	for label := range link.labels {
@@ -519,6 +684,23 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 	}
 	for trap := range link.traps {
 		define(trap, "link/traps.c")
+	}
+	for stop := range link.stops {
+		define(stop, "link/traps.c")
+	}
+	for name, by := range defined {
+		for _, library := range []struct {
+			path    string
+			symbols map[string]bool
+		}{{portPSYZLibrary, psyz}, {portSDLLibrary, sdl}} {
+			if library.symbols[name] {
+				problems = append(problems, fmt.Sprintf("%s, which %s defines, is also defined by %s", name, by, library.path))
+			}
+		}
+	}
+	natives, gameMain, err := portRowNatives(config, binder, rows, psyz)
+	if err != nil {
+		problems = append(problems, err.Error())
 	}
 	if len(problems) > 0 {
 		sort.Strings(problems)
@@ -530,6 +712,12 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 		}
 		sort.Strings(link.waiting[kind])
 	}
+	for way, names := range psyqWays {
+		for name := range names {
+			link.psyq[way] = append(link.psyq[way], name)
+		}
+		sort.Strings(link.psyq[way])
+	}
 	for name := range runtime {
 		link.runtime = append(link.runtime, name)
 	}
@@ -539,23 +727,134 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 	if err != nil {
 		return nil, err
 	}
-	if err := copyPortObjects(objcopy, copies, jobs); err != nil {
+	written, err := copyPortObjects(objcopy, copies, jobs)
+	if err != nil {
 		return nil, err
 	}
-	prefix := ""
-	if len(rows) > 0 {
-		prefix = read[rows[0].source].prefix
+	var objectList bytes.Buffer
+	for _, c := range copies {
+		objectList.WriteString(c.copy + "\n")
 	}
+	// The program's link depends on the list, which stands for the copies.
+	if written > 0 {
+		if err := os.Remove(filepath.Join(dir, "link", "objects.rsp")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+	stops := maps.Clone(link.traps)
+	maps.Copy(stops, link.stops)
 	for name, data := range map[string][]byte{
-		"globals.ld": portGlobalsScript(prefix, link.labels),
-		"traps.c":    portTrapsSource(prefix, link.traps),
-		"report.txt": portLinkReport(filepath.Base(dir), link),
+		"globals.ld":  portGlobalsScript(prefix, link.labels),
+		"traps.c":     portTrapsSource(prefix, stops),
+		"native.c":    portNativeSource(prefix, sections, natives, gameMain),
+		"objects.rsp": objectList.Bytes(),
+		"report.txt":  portLinkReport(filepath.Base(dir), link),
 	} {
 		if err := writeFileIfChanged(filepath.Join(dir, "link", name), data); err != nil {
 			return nil, err
 		}
 	}
 	return link, nil
+}
+
+// portGameSections are the sections of the game's code in the program: the
+// mark of its start, the code of every copy, and the mark of its end. The
+// default linker script of each system sorts these by name, SORT(.text.sorted.*)
+// in ELF and SORT(.text$*) in PE, so the game's code lies between the marks,
+// which the fault handler takes as the game's (src/port/memory.c).
+func portGameSections(coff bool) [3]string {
+	if coff {
+		return [3]string{".text$fft_game_0", ".text$fft_game_1", ".text$fft_game_2"}
+	}
+	return [3]string{".text.sorted.fft_game_0", ".text.sorted.fft_game_1", ".text.sorted.fft_game_2"}
+}
+
+// portSectionLines are a copy's section renames, "old=new" a line: each of
+// its sections of code into the game's.
+func portSectionLines(code []string, section string) []byte {
+	var out bytes.Buffer
+	for _, name := range code {
+		fmt.Fprintf(&out, "%s=%s\n", name, section)
+	}
+	return out.Bytes()
+}
+
+// portRowNatives is each function row's function in the port, in the order
+// of portLoaderRows: its copy, or what a Psy-Q row binds to, or "" when the
+// port has no body for it; and the index of MAIN's main, which the port's
+// main calls.
+func portRowNatives(config *projectConfig, binder *portBinder, rows []portRow, psyz map[string]bool) ([]string, int, error) {
+	copied := map[*functionSpec]bool{}
+	for _, row := range rows {
+		copied[row.f] = true
+	}
+	var natives []string
+	gameMain := -1
+	for _, m := range config.Modules {
+		for index := range m.Functions {
+			f := &m.Functions[index]
+			native := ""
+			switch {
+			case copied[f]:
+				native = binder.nativeName(m.ID, f.Name)
+				if m.ID == mainModuleID && f.Name == "main" {
+					gameMain = len(natives)
+				}
+			case strings.HasPrefix(m.sourceOf(f), psyqLibraryDir):
+				native, _ = psyqBinding(f.Name, psyz)
+			}
+			natives = append(natives, native)
+		}
+	}
+	if gameMain < 0 {
+		return nil, 0, fmt.Errorf("%s has no copy of main, which the port's main calls", mainModuleID)
+	}
+	return natives, gameMain, nil
+}
+
+// portNativeSource is link/native.c: the function of each row, which the
+// loader writes in the data words that hold a row's address
+// (port_loader_native), MAIN's main (port_game_main) and the marks around
+// the game's code (port_game_code_start and port_game_code_end).
+func portNativeSource(prefix string, sections [3]string, natives []string, gameMain int) []byte {
+	var out bytes.Buffer
+	out.WriteString("/* Written by make build EDITION=port from target/: the port's function of\n" +
+		" * each function row of target/, in its order (port_loader_native, 0 for a row\n" +
+		" * the port has no body for), MAIN's main, and the marks around the game's\n" +
+		" * code. */\n#include <stdint.h>\n\n#include \"loader.h\"\n#include \"program.h\"\n\n")
+	declared := map[string]int{}
+	for _, native := range natives {
+		if _, ok := declared[native]; native != "" && !ok {
+			fmt.Fprintf(&out, "void row_%d(void) __asm__(%s);\n", len(declared), cStringLiteral(prefix+native))
+			declared[native] = len(declared)
+		}
+	}
+	fmt.Fprintf(&out, "\nstatic void (*const natives[%d])(void) = {\n", len(natives))
+	for _, native := range natives {
+		if native == "" {
+			out.WriteString("    0,\n")
+		} else {
+			fmt.Fprintf(&out, "    row_%d,\n", declared[native])
+		}
+	}
+	fmt.Fprintf(&out, "};\n\nuint32_t port_loader_native(int row) {\n"+
+		"    return row >= 0 && row < %d ? (uint32_t)(uintptr_t)natives[row] : 0;\n}\n\n", len(natives))
+	fmt.Fprintf(&out, "void (*const port_game_main)(void) = row_%d;\n\n", declared[natives[gameMain]])
+	// COFF's assembler has no .pushsection: there the marks go back to .text.
+	open, flags, back := ".pushsection ", `"ax",@progbits`, ".popsection"
+	if prefix != "" {
+		open, flags, back = ".section ", `"x"`, ".text"
+	}
+	var lines []string
+	for index, mark := range []string{"port_game_code_start", "port_game_code_end"} {
+		for _, line := range []string{open + sections[2*index] + "," + flags, ".globl " + prefix + mark,
+			prefix + mark + ":", back} {
+			lines = append(lines, `"`+strings.ReplaceAll(line, `"`, `\"`)+`\n"`)
+		}
+	}
+	out.WriteString("/* The marks around the game's code, in the sections the linker puts before\n" +
+		" * and after the copies' code. */\n__asm__(" + strings.Join(lines, "\n        ") + ");\n")
+	return out.Bytes()
 }
 
 func addWaiting(waiting map[string]map[string]bool, kind, name string) {
@@ -615,16 +914,19 @@ func portRenameLines(prefix string, renames map[string]string) []byte {
 	return out.Bytes()
 }
 
-// portObjectCopy is one row's copy of its source's object, and its renames.
+// portObjectCopy is one row's copy of its source's object, its renames and
+// its section renames.
 type portObjectCopy struct {
 	object, copy string
 	renames      []byte
+	sections     []byte
 }
 
 // copyPortObjects writes each copy whose renames changed, or whose object is
-// newer, jobs at a time.
-func copyPortObjects(objcopy string, copies []portObjectCopy, jobs int) error {
+// newer, jobs at a time, and returns how many it wrote.
+func copyPortObjects(objcopy string, copies []portObjectCopy, jobs int) (int, error) {
 	errs := make([]error, len(copies))
+	written := make([]bool, len(copies))
 	work := make(chan int)
 	var wait sync.WaitGroup
 	for worker := 0; worker < max(jobs, 1); worker++ {
@@ -632,7 +934,7 @@ func copyPortObjects(objcopy string, copies []portObjectCopy, jobs int) error {
 		go func() {
 			defer wait.Done()
 			for index := range work {
-				errs[index] = copyPortObject(objcopy, copies[index])
+				written[index], errs[index] = copyPortObject(objcopy, copies[index])
 			}
 		}()
 	}
@@ -641,32 +943,47 @@ func copyPortObjects(objcopy string, copies []portObjectCopy, jobs int) error {
 	}
 	close(work)
 	wait.Wait()
-	return errors.Join(errs...)
+	count := 0
+	for _, w := range written {
+		if w {
+			count++
+		}
+	}
+	return count, errors.Join(errs...)
 }
 
-func copyPortObject(objcopy string, c portObjectCopy) error {
+func copyPortObject(objcopy string, c portObjectCopy) (bool, error) {
 	syms := strings.TrimSuffix(c.copy, ".o") + ".syms"
+	renamed := strings.TrimSuffix(c.copy, ".o") + ".sections"
 	previous, err := os.ReadFile(syms)
-	fresh := err == nil && bytes.Equal(previous, c.renames)
+	previousSections, sectionsErr := os.ReadFile(renamed)
+	fresh := err == nil && bytes.Equal(previous, c.renames) && sectionsErr == nil && bytes.Equal(previousSections, c.sections)
 	if fresh {
 		object, err := os.Stat(c.object)
 		if err != nil {
-			return err
+			return false, err
 		}
 		copied, err := os.Stat(c.copy)
 		fresh = err == nil && !object.ModTime().After(copied.ModTime())
 	}
 	if fresh {
-		return nil
+		return false, nil
 	}
 	if err := writeFileIfChanged(syms, c.renames); err != nil {
-		return err
+		return false, err
 	}
-	output, err := exec.Command(objcopy, "--redefine-syms="+syms, c.object, c.copy).CombinedOutput()
+	if err := writeFileIfChanged(renamed, c.sections); err != nil {
+		return false, err
+	}
+	arguments := []string{"--redefine-syms=" + syms}
+	for _, line := range strings.Fields(string(c.sections)) {
+		arguments = append(arguments, "--rename-section", line)
+	}
+	output, err := exec.Command(objcopy, append(arguments, c.object, c.copy)...).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("%s %s: %w\n%s", filepath.Base(objcopy), c.copy, err, output)
+		return false, fmt.Errorf("%s %s: %w\n%s", filepath.Base(objcopy), c.copy, err, output)
 	}
-	return nil
+	return true, nil
 }
 
 // cmakeCacheValue is a variable of dir's CMakeCache.txt.
@@ -705,8 +1022,8 @@ func portGlobalsScript(prefix string, labels map[string]uint32) []byte {
 	return out.Bytes()
 }
 
-// portTrapsSource is the C of the traps: each stops the game with the call
-// that reached it.
+// portTrapsSource is the C of the traps and the stops: each stops the game
+// with the call that reached it (port_trap, src/port/main.c).
 func portTrapsSource(prefix string, traps map[string]string) []byte {
 	symbols := make([]string, 0, len(traps))
 	for symbol := range traps {
@@ -715,11 +1032,12 @@ func portTrapsSource(prefix string, traps map[string]string) []byte {
 	sort.Strings(symbols)
 	var out bytes.Buffer
 	out.WriteString("/* Written by make build EDITION=port from target/: a trap for each function\n" +
-		" * a module names in a module never in RAM with it, which stops the game. */\n" +
+		" * a module names in a module never in RAM with it, and a stop for each\n" +
+		" * function the port has no body for yet, which stop the game. */\n" +
 		"void port_trap(const char *call) __attribute__((noreturn));\n")
 	for index, symbol := range symbols {
-		fmt.Fprintf(&out, "\nvoid trap_%d(void) __asm__(\"%s%s\");\nvoid trap_%d(void) {\n    port_trap(\"%s\");\n}\n",
-			index, prefix, symbol, index, traps[symbol])
+		fmt.Fprintf(&out, "\nvoid trap_%d(void) __asm__(%s);\nvoid trap_%d(void) {\n    port_trap(%s);\n}\n",
+			index, cStringLiteral(prefix+symbol), index, cStringLiteral(traps[symbol]))
 	}
 	return out.Bytes()
 }
@@ -732,8 +1050,16 @@ func portLinkReport(target string, link *portLink) []byte {
 	fmt.Fprintf(&out, "function copies: %d (%d under their module's name)\n", link.copies, link.qualified)
 	fmt.Fprintf(&out, "globals at their PS1 addresses: %d\n", len(link.labels))
 	fmt.Fprintf(&out, "traps: %d\n", len(link.traps))
+	fmt.Fprintf(&out, "stops, for functions without a body yet: %d\n", len(link.stops))
+	fmt.Fprintf(&out, "\n%s: %d\n", portPsyqPSYZ, len(link.psyq[portPsyqPSYZ]))
+	for _, way := range []string{portPsyqRenamed, portPsyqSystem} {
+		fmt.Fprintf(&out, "\n%s: %d\n", way, len(link.psyq[way]))
+		for _, name := range link.psyq[way] {
+			fmt.Fprintf(&out, "  %s\n", name)
+		}
+	}
 	for _, kind := range []string{portWaitsPSYZ, portWaitsTwin, portWaitsPending} {
-		fmt.Fprintf(&out, "\n%s: %d\n", kind, len(link.waiting[kind]))
+		fmt.Fprintf(&out, "\nstops, %s: %d\n", kind, len(link.waiting[kind]))
 		for _, name := range link.waiting[kind] {
 			fmt.Fprintf(&out, "  %s\n", name)
 		}

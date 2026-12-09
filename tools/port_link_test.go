@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,7 +16,7 @@ import (
 // BATTLE's two camera entries share one source, each with its own global.
 func portLinkTestConfig() *projectConfig {
 	main := &moduleSpec{ID: mainModuleID, Load: 0x80010000, Size: 0x1000,
-		Functions: []functionSpec{{Addr: 0x80010000, Size: 8, Name: "main_tick"}},
+		Functions: []functionSpec{{Addr: 0x80010000, Size: 8, Name: "main_tick"}, {Addr: 0x80010008, Size: 8, Name: "main"}},
 		Data: []symbolSpec{{Addr: 0x80010800, Name: "g_main_value"},
 			{Addr: 0x801bf000, Name: "main_attack_entry", In: "event-attack"},
 			{Addr: 0x800e0000, Name: "main_world_sound_queue", In: "world"}},
@@ -96,6 +99,7 @@ func TestPortBinderBindsAsThePS1LinkInRAMTogether(t *testing.T) {
 		{"battle", "sound_queue", "battle.sound_queue"},
 		{"world", "sound_queue", "world.sound_queue"},
 		{"event-attack", "attack_entry", "attack_entry"},
+		{mainModuleID, "main", "main.main"},
 	} {
 		if got := binder.nativeName(test.module, test.name); got != test.want {
 			t.Fatalf("native name of %s %s: %s", test.module, test.name, got)
@@ -148,5 +152,91 @@ func TestPortLinkFilesNameEachSymbolWithTheTargetsPrefix(t *testing.T) {
 	}
 	if _, err := cmakeCacheValue(dir, "CMAKE_NM"); err == nil {
 		t.Fatal("a variable the cache lacks")
+	}
+}
+
+func TestPsyqBindingNeverTakesASystemFunctionByChance(t *testing.T) {
+	psyz := map[string]bool{"VSync": true, "psyz_open": true, "PS1_EnterCriticalSection": true}
+	for _, test := range []struct{ name, target, way string }{
+		{"VSync", "VSync", portPsyqPSYZ},
+		{"open", "psyz_open", portPsyqRenamed},
+		{"EnterCriticalSection", "PS1_EnterCriticalSection", portPsyqRenamed},
+		{"memcpy", "memcpy", portPsyqSystem},
+		{"csqrt", "", ""},
+		{"GsSortSprite", "", ""},
+	} {
+		if target, way := psyqBinding(test.name, psyz); target != test.target || way != test.way {
+			t.Fatalf("%s: %q %q, want %q %q", test.name, target, way, test.target, test.way)
+		}
+	}
+}
+
+// testArchive is a GNU archive whose symbol index names names, and one
+// member.
+func testArchive(names ...string) []byte {
+	var index bytes.Buffer
+	binary.Write(&index, binary.BigEndian, uint32(len(names)))
+	for range names {
+		binary.Write(&index, binary.BigEndian, uint32(8+60+0))
+	}
+	for _, name := range names {
+		index.WriteString(name + "\x00")
+	}
+	if index.Len()%2 != 0 {
+		index.WriteByte('\n')
+	}
+	var out bytes.Buffer
+	out.WriteString("!<arch>\n")
+	fmt.Fprintf(&out, "%-16s%-12s%-6s%-6s%-8s%-10d`\n", "/", "0", "0", "0", "0", index.Len())
+	out.Write(index.Bytes())
+	fmt.Fprintf(&out, "%-16s%-12s%-6s%-6s%-8s%-10d`\n", "a.o/", "0", "0", "0", "644", 2)
+	out.WriteString("..")
+	return out.Bytes()
+}
+
+func TestReadArchiveSymbolsTakesTheIndexsCNames(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "lib.a")
+	if err := os.WriteFile(path, testArchive("_VSync", "_psyz_open", "__imp__x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	symbols, err := readArchiveSymbols(path, "_")
+	if err != nil || len(symbols) != 3 || !symbols["VSync"] || !symbols["psyz_open"] || !symbols["_imp__x"] {
+		t.Fatalf("%v %v", symbols, err)
+	}
+	if symbols, err = readArchiveSymbols(path, ""); err != nil || !symbols["_VSync"] {
+		t.Fatalf("%v %v", symbols, err)
+	}
+	if err := os.WriteFile(path, []byte("!<arch>\na.o/           0           0     0     644     2         `\n.."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readArchiveSymbols(path, ""); err == nil {
+		t.Fatal("an archive without a symbol index")
+	}
+}
+
+func TestPortNativeSourceGivesEachRowItsFunction(t *testing.T) {
+	sections := portGameSections(false)
+	native := string(portNativeSource("", sections, []string{"battle_helper", "", "main.main", "battle_helper"}, 2))
+	for _, want := range []string{
+		"void row_0(void) __asm__(\"battle_helper\");\nvoid row_1(void) __asm__(\"main.main\");\n",
+		"static void (*const natives[4])(void) = {\n    row_0,\n    0,\n    row_1,\n    row_0,\n};\n",
+		"row < 4 ? (uint32_t)(uintptr_t)natives[row] : 0;",
+		"void (*const port_game_main)(void) = row_1;\n",
+		"\".pushsection .text.sorted.fft_game_0,\\\"ax\\\",@progbits\\n\"\n        \".globl port_game_code_start\\n\"",
+		"\".pushsection .text.sorted.fft_game_2,\\\"ax\\\",@progbits\\n\"",
+	} {
+		if !strings.Contains(native, want) {
+			t.Fatalf("native.c lacks %q:\n%s", want, native)
+		}
+	}
+	coff := string(portNativeSource("_", portGameSections(true), []string{"main.main"}, 0))
+	for _, want := range []string{"__asm__(\"_main.main\")", "\".section .text$fft_game_0,\\\"x\\\"\\n\"", "\"_port_game_code_end:\\n\"", "\".text\\n\");"} {
+		if !strings.Contains(coff, want) {
+			t.Fatalf("native.c for COFF lacks %q:\n%s", want, coff)
+		}
+	}
+	if got := string(portSectionLines([]string{".text", ".text.startup"}, sections[1])); got != ".text=.text.sorted.fft_game_1\n.text.startup=.text.sorted.fft_game_1\n" {
+		t.Fatalf("section renames:\n%s", got)
 	}
 }

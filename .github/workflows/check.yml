@@ -130,11 +130,59 @@ jobs:
 
       - run: make build EDITION=port PORT_TARGET=${{ matrix.target }}
 
-      # The errors in the CMake and compiler logs and the output of the
-      # memory and loader tests, which stay on the runner.
+      # The errors in the CMake, compiler and linker logs and the output of
+      # the memory and loader tests and of the program, which stay on the
+      # runner.
       - if: failure()
         run: |
           dir=build/port/${{ matrix.target }}
-          grep --no-filename --no-messages --extended-regexp --after-context=2 'CMake Error|: (fatal )?error:' \
-            "$dir/configure.log" "$dir/build.log" "$dir/memory_test.log" "$dir/loader_test.log" || true
-          cat "$dir/fft_memory_test.out" "$dir/fft_loader_test.out" 2>/dev/null || true
+          grep --no-filename --no-messages --extended-regexp --after-context=2 'CMake Error|: (fatal )?error:|undefined reference' \
+            "$dir/configure.log" "$dir/build.log" "$dir/program.log" "$dir/memory_test.log" "$dir/loader_test.log" || true
+          cat "$dir/fft_memory_test.out" "$dir/fft_loader_test.out" "$dir/fft_port.synthetic.out" 2>/dev/null || true
+
+      # win32's programs, which the next job runs on Windows.
+      - if: matrix.target == 'win32'
+        uses: actions/upload-artifact@v7
+        with:
+          name: port-win32
+          path: |
+            build/port/win32/fft_port.exe
+            build/port/win32/fft_memory_test.exe
+            build/port/win32/fft_loader_test.exe
+          retention-days: 3
+
+  # win32's programs on Windows, as make build EDITION=port runs linux32's:
+  # the memory test, over every form and with a fault outside the game's code
+  # and a jump into the PS1's RAM, which stop it with status 3; the loader
+  # test over its synthetic disc; and the program over that disc, which must
+  # reach the game's main and stop with status 4 where the port says.
+  port-windows:
+    needs: port
+    runs-on: windows-latest
+    name: port (win32, run on Windows)
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: port-win32
+
+      - run: |
+          set -u
+          run() {
+            local want=$1 says=$2 out=$3 status=0
+            shift 3
+            "$@" > "$out" 2>&1 || status=$?
+            cat "$out"
+            if [ "$status" != "$want" ] || ! grep --quiet -- "$says" "$out"; then
+              echo "::error::$* ended with status $status, not $want with \"$says\""
+              return 1
+            fi
+          }
+          mkdir test
+          run 0 '^memory test: ' memory.out ./fft_memory_test.exe
+          run 3 '^port: a memory fault at ' outside.out ./fft_memory_test.exe outside
+          run 3 "^port: a jump into the PS1's RAM" ram.out ./fft_memory_test.exe ram
+          run 0 '^loader test: passed' loader.out ./fft_loader_test.exe test
+          run 4 "^port: the game's main starts" program.out ./fft_port.exe test/loader_synthetic.bin

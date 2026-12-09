@@ -170,8 +170,8 @@ const portGameObjects = "CMakeFiles/fft.dir/"
 // testPortMemory writes the forms of memory access in the game's objects of
 // dir, builds the test of the fault handler and runs it where the host runs
 // target's programs: once over every form, which must all agree with the
-// CPU, and once with a fault outside the game's code, which must stop the
-// program with status 3.
+// CPU, once with a fault outside the game's code and once with a jump into
+// the PS1's RAM, each of which must stop the program with status 3.
 func (p project) testPortMemory(dir, target string, jobs int) error {
 	objectSources, err := p.portObjectSources(dir)
 	if err != nil {
@@ -224,11 +224,16 @@ func (p project) testPortMemory(dir, target string, jobs int) error {
 	if err != nil || summary == "" {
 		return fmt.Errorf("port %s: the memory test failed (%s): %v", target, p.relative(program+".out"), err)
 	}
-	output, err = exec.Command(program, "outside").CombinedOutput()
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode() != 3 || !bytes.Contains(output, []byte("port: a memory fault at ")) {
-		return fmt.Errorf("port %s: a fault outside the game's code did not stop the memory test with status 3: %v\n%s", target, err, output)
+	for _, stop := range []struct{ argument, says, what string }{
+		{"outside", "port: a memory fault at ", "a fault outside the game's code"},
+		{"ram", "port: a jump into the PS1's RAM", "a jump into the PS1's RAM"},
+	} {
+		output, err = exec.Command(program, stop.argument).CombinedOutput()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 3 || !bytes.Contains(output, []byte(stop.says)) {
+			return fmt.Errorf("port %s: %s did not stop the memory test with status 3: %v\n%s", target, stop.what, err, output)
+		}
 	}
-	fmt.Printf("port %s: memory test: %s; a fault outside the game's code stops it\n", target, summary)
+	fmt.Printf("port %s: memory test: %s; a fault outside the game's code and a jump into the PS1's RAM stop it\n", target, summary)
 	return nil
 }

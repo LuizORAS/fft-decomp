@@ -52,14 +52,16 @@ if(FFT_PORT_PENDING)
     fft_port_game(fft_pending)
 endif()
 
-# The traps make build EDITION=port writes from target/ once the game is
-# compiled: one for each function a module names in a module never in RAM
-# with it, called or taken by address.
+# The traps and stops make build EDITION=port writes from target/ once the
+# game is compiled: a trap for each function a module names in a module
+# never in RAM with it, called or taken by address, and a stop for each
+# function the port has no body for yet.
 add_library(fft_traps OBJECT EXCLUDE_FROM_ALL ${CMAKE_BINARY_DIR}/link/traps.c)
 fft_port_game(fft_traps)
 
-# The port's platform layer: the PS1's memory (memory.c) and the loader of
-# the player's disc (loader.c), in C99 with the system's headers.
+# The port's platform layer: the PS1's memory (memory.c), the loader of the
+# player's disc (loader.c) and the program's main (main.c), in C99 with the
+# system's headers.
 function(fft_port_platform target)
     set_target_properties(${target} PROPERTIES C_STANDARD 99 C_EXTENSIONS ON)
     target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -82,10 +84,11 @@ fft_port_platform(fft_loader)
 # A program of the port: the PS1's RAM lies at 2 GiB, which a 32-bit Windows
 # program addresses only when large address aware, and it loads at a fixed
 # base, which Linux gives a program that is not position-independent and
-# Windows one without the dynamic base.
+# Windows one without the dynamic base. On Windows it links the compiler's
+# libraries in, so that it needs only the system's.
 function(fft_port_program target)
     if(WIN32)
-        target_link_options(${target} PRIVATE -Wl,--large-address-aware -Wl,--disable-dynamicbase)
+        target_link_options(${target} PRIVATE -static -Wl,--large-address-aware -Wl,--disable-dynamicbase)
     else()
         target_link_options(${target} PRIVATE -no-pie)
     endif()
@@ -105,3 +108,16 @@ add_executable(fft_loader_test EXCLUDE_FROM_ALL test/loader_test.c)
 fft_port_platform(fft_loader_test)
 target_link_libraries(fft_loader_test PRIVATE fft_loader fft_platform)
 fft_port_program(fft_loader_test)
+
+# The program: its main (main.c), and what make build EDITION=port writes
+# from target/ once the game is compiled: the copies of the game's functions
+# (link/objects.rsp, rewritten whenever a copy is), each row's function and
+# the marks around the game's code (link/native.c), the traps and stops
+# (link/traps.c) and the globals at their PS1 addresses (link/globals.ld, a
+# script that adds to the linker's own).
+add_executable(fft_port EXCLUDE_FROM_ALL main.c ${CMAKE_BINARY_DIR}/link/native.c $<TARGET_OBJECTS:fft_traps>)
+fft_port_platform(fft_port)
+target_link_options(fft_port PRIVATE @${CMAKE_BINARY_DIR}/link/objects.rsp ${CMAKE_BINARY_DIR}/link/globals.ld)
+set_property(TARGET fft_port PROPERTY LINK_DEPENDS ${CMAKE_BINARY_DIR}/link/objects.rsp ${CMAKE_BINARY_DIR}/link/globals.ld)
+target_link_libraries(fft_port PRIVATE fft_loader fft_platform psyz)
+fft_port_program(fft_port)

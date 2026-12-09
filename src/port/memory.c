@@ -123,6 +123,16 @@ static int in_game_code(uint32_t eip) {
     return 0;
 }
 
+/* A jump into the PS1's RAM or the mirrors past it, which is never
+ * executable: a function address the port has no function for, such as a
+ * data word that names a function without a body in the port yet (the
+ * loader leaves the disc's address there and counts it in its report). */
+#define RAM_JUMP "a jump into the PS1's RAM, whose code the port never runs"
+
+static int in_ps1_ram(uint32_t eip) {
+    return eip - RAM_ADDR < 0x00800000u;
+}
+
 /* The RAM address a mirror of the RAM stands for, or 0. */
 static uint32_t ram_mirror(uint32_t addr) {
     if (addr < 0x00800000u || (addr >= 0x80200000u && addr < 0x80800000u)
@@ -363,6 +373,9 @@ static LONG CALLBACK fault(EXCEPTION_POINTERS* info) {
     EXCEPTION_RECORD* e = info->ExceptionRecord;
     fault_cpu_t cpu;
     uint32_t addr;
+    if (e->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && in_ps1_ram(c->Eip)) {
+        stop(RAM_JUMP, c->Eip, e->NumberParameters >= 2 ? (uint32_t)e->ExceptionInformation[1] : 0);
+    }
     if (e->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || e->NumberParameters < 2 || !in_game_code(c->Eip)) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
@@ -412,6 +425,9 @@ static void fault(int sig, siginfo_t* info, void* context) {
         cpu.reg[i] = (uint32_t)g[map[i]];
     }
     cpu.eip = (uint32_t)g[REG_EIP];
+    if (in_ps1_ram(cpu.eip)) {
+        stop(RAM_JUMP, cpu.eip, addr);
+    }
     if (!handle(&cpu, addr)) {
         stop(in_game_code(cpu.eip) ? "a memory fault in the game's code" : "a memory fault", cpu.eip, addr);
     }

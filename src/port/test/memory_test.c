@@ -4,8 +4,9 @@
  * 0x80000000 and once through a mirror, which the handler does again. The
  * registers, the flags and the RAM must agree. Then a call and a jmp through
  * a pointer in a mirror, the string instructions and the mirrors past the
- * RAM. With the argument "outside", a fault outside the game's code, which
- * stops the program with status 3. */
+ * RAM. With the argument "outside", a fault outside the game's code, and with
+ * "ram", a call into the PS1's RAM, each of which stops the program with
+ * status 3. */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -275,6 +276,12 @@ int main(int argc, char** argv) {
         volatile uint32_t* volatile null_field = (uint32_t*)(uintptr_t)0x10;
         printf("memory test: reading address 0x10 outside the game's code\n");
         return (int)*null_field;
+    }
+    if (argc > 1 && strcmp(argv[1], "ram") == 0) {
+        void (*volatile in_ram)(void) = (void (*)(void))(uintptr_t)0x80010000u;
+        printf("memory test: calling 0x80010000 in the PS1's RAM\n");
+        in_ram();
+        return 0;
     }
     for (i = 0; i < WINDOW; i++) {
         RAM[i] = (uint8_t)next_random();

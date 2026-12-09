@@ -224,8 +224,9 @@ func portTargetSelection(selection string) ([]string, error) {
 // compiled for each of targets in build/<edition>/<target>, with PSY-Z and
 // SDL3, then each source target/port.yaml lists built apart, which must
 // still fail, then the copy of its object each compiled function row gets,
-// with its names bound (bindPort), the traps, and the tests of the fault
-// handler (testPortMemory) and of the loader (testPortLoader).
+// with its names bound (bindPort), the program that links them
+// (checkPortProgram), and the tests of the fault handler (testPortMemory),
+// of the loader (testPortLoader) and of the program (testPortProgram).
 func (p project) buildPort(config *projectConfig, edition *buildEdition, targets []string) error {
 	for _, file := range []string{psyzCMakeFile, sdlCMakeFile} {
 		if _, err := os.Stat(filepath.Join(p.root, file)); err != nil {
@@ -271,12 +272,18 @@ func (p project) buildPort(config *projectConfig, edition *buildEdition, targets
 		strings.Join(edition.Options, " "), counts.files)
 	for _, target := range targets {
 		dir := filepath.Join(out, target)
-		// The traps' source, which bindPort writes after the build, is one of
-		// the project's from its configure step on.
-		traps := filepath.Join(dir, "link", "traps.c")
-		if _, err := os.Stat(traps); err != nil {
-			if err := writeFileIfChanged(traps, portTrapsSource("", nil)); err != nil {
-				return err
+		// The program's files that bindPort writes after the build are the
+		// project's from its configure step on.
+		for name, placeholder := range map[string][]byte{
+			"traps.c":     portTrapsSource("", nil),
+			"native.c":    []byte("/* Written by make build EDITION=port once the game is compiled. */\n"),
+			"objects.rsp": nil,
+		} {
+			path := filepath.Join(dir, "link", name)
+			if _, err := os.Stat(path); err != nil {
+				if err := writeFileIfChanged(path, placeholder); err != nil {
+					return err
+				}
 			}
 		}
 		if err := p.configurePort(dir, target, sourcesFile); err != nil {
@@ -297,19 +304,30 @@ func (p project) buildPort(config *projectConfig, edition *buildEdition, targets
 		if err != nil {
 			return err
 		}
-		if failed, err := p.runPortBuild(dir, "traps.log", jobs, "fft_traps"); err != nil || len(failed) > 0 {
-			return fmt.Errorf("port %s: the traps do not compile (%s): %v", target, p.relative(filepath.Join(dir, "traps.log")), err)
-		}
 		fmt.Printf("port %s: compiled with PSY-Z and SDL3, and the %d sources %s lists still fail\n", target, len(pending), portPath)
 		fmt.Printf("port %s: %d function copies in %s (%d under their module's name), %d globals at their PS1 addresses, %d traps\n",
 			target, link.copies, p.relative(filepath.Join(dir, "rows")), link.qualified, len(link.labels), len(link.traps))
-		fmt.Printf("port %s: without a body yet: %d Psy-Q functions, %d routines in assembly, %d functions of pending sources (%s)\n",
-			target, len(link.waiting[portWaitsPSYZ]), len(link.waiting[portWaitsTwin]), len(link.waiting[portWaitsPending]),
+		fmt.Printf("port %s: Psy-Q functions: %d from PSY-Z, %d from PSY-Z under names of its own, %d from the system's C library\n",
+			target, len(link.psyq[portPsyqPSYZ]), len(link.psyq[portPsyqRenamed]), len(link.psyq[portPsyqSystem]))
+		fmt.Printf("port %s: %d stops for functions without a body yet: %d Psy-Q functions, %d routines in assembly, %d functions of pending sources (%s)\n",
+			target, len(link.stops), len(link.waiting[portWaitsPSYZ]), len(link.waiting[portWaitsTwin]), len(link.waiting[portWaitsPending]),
 			p.relative(filepath.Join(dir, "link", "report.txt")))
+		if failed, err := p.runPortBuild(dir, "program.log", jobs, portProgramName); err != nil || len(failed) > 0 {
+			if err == nil {
+				err = fmt.Errorf("failed on %s", strings.Join(failed, ", "))
+			}
+			return fmt.Errorf("port %s: the program does not build (%s): %v", target, p.relative(filepath.Join(dir, "program.log")), err)
+		}
+		if err := p.checkPortProgram(dir, target, link); err != nil {
+			return err
+		}
 		if err := p.testPortMemory(dir, target, jobs); err != nil {
 			return err
 		}
 		if err := p.testPortLoader(dir, target, jobs); err != nil {
+			return err
+		}
+		if err := p.testPortProgram(dir, target); err != nil {
 			return err
 		}
 	}

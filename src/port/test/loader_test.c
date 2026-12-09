@@ -1,9 +1,10 @@
 /* The test of the loader (loader.c), which make build EDITION=port builds
  * and runs on linux32: SHA-256 over FIPS 180's examples and the empty
- * message; a synthetic disc, written to DIR, whose modules hold zeros and
- * the original's function words, one word naming another function and one
- * naming none, with a file the original lacks and a module's record 4 bytes
- * longer; and, given BIN, the player's disc, which must be the original.
+ * message; a synthetic disc, written to DIR/loader_synthetic.bin (which the
+ * program's test then runs), whose modules hold zeros and the original's
+ * function words, one word naming another function and one naming none,
+ * with a file the original lacks and a module's record 4 bytes longer; and,
+ * given BIN, the player's disc, which must be the original.
  * Each disc must come out of the loader as the test expects it, sector by
  * sector, and MAIN in the PS1's RAM.
  *
@@ -620,9 +621,6 @@ static void test_synthetic(const char* dir) {
         fclose(report);
     }
     port_disc_close();
-    if (failures == 0) {
-        remove(path);
-    }
     for (index = 0; index < port_loader_module_count; index++) {
         free(images[index]);
     }
