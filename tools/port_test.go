@@ -67,6 +67,7 @@ func TestPortSourcesAndEditions(t *testing.T) {
 	cmake := string(portSourcesCMake(config.portEdition("port"), []string{"src/battle/battle_a.c", "src/world/world_b.c"}, nil))
 	want := "# Written by make build EDITION=port from target/.\n" +
 		"set(FFT_PORT_OPTIONS FIX_BUGS PORT)\n" +
+		"set(FFT_PORT_LOADER_TABLE ${CMAKE_CURRENT_LIST_DIR}/loader_table.c)\n" +
 		"set(FFT_PORT_SOURCES\n    src/battle/battle_a.c\n    src/world/world_b.c)\n" +
 		"set(FFT_PORT_PENDING)\n"
 	if cmake != want {

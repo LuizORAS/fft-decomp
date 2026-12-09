@@ -58,8 +58,8 @@ endif()
 add_library(fft_traps OBJECT EXCLUDE_FROM_ALL ${CMAKE_BINARY_DIR}/link/traps.c)
 fft_port_game(fft_traps)
 
-# The port's platform layer: the PS1's memory (memory.c), in C99 with the
-# system's headers.
+# The port's platform layer: the PS1's memory (memory.c) and the loader of
+# the player's disc (loader.c), in C99 with the system's headers.
 function(fft_port_platform target)
     set_target_properties(${target} PROPERTIES C_STANDARD 99 C_EXTENSIONS ON)
     target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -71,6 +71,13 @@ endfunction()
 
 add_library(fft_platform STATIC memory.c)
 fft_port_platform(fft_platform)
+
+# The loader reads the disc (disc.c), checks it with SHA-256 (sha256.c)
+# against the table make build EDITION=port writes from target/
+# (FFT_PORT_LOADER_TABLE), loads MAIN and gives each sector of the disc with
+# the port's changes.
+add_library(fft_loader STATIC disc.c sha256.c loader.c ${FFT_PORT_LOADER_TABLE})
+fft_port_platform(fft_loader)
 
 # A program of the port: the PS1's RAM lies at 2 GiB, which a 32-bit Windows
 # program addresses only when large address aware, and it loads at a fixed
@@ -92,3 +99,9 @@ fft_port_platform(fft_memory_test)
 target_include_directories(fft_memory_test PRIVATE ${CMAKE_BINARY_DIR}/test)
 target_link_libraries(fft_memory_test PRIVATE fft_platform)
 fft_port_program(fft_memory_test)
+
+# The test of the loader, over a synthetic disc and the player's.
+add_executable(fft_loader_test EXCLUDE_FROM_ALL test/loader_test.c)
+fft_port_platform(fft_loader_test)
+target_link_libraries(fft_loader_test PRIVATE fft_loader fft_platform)
+fft_port_program(fft_loader_test)

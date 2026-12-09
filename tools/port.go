@@ -5,9 +5,10 @@
 // sources the port cannot compile yet, each with the reason; the build fails
 // on any other source that does not compile and on a listed one that does.
 // Then each function row whose C it compiles gets its own copy of its
-// source's object, with its names bound (port_link.go), and the fault
-// handler of the PS1's memory is tested over the game's code
-// (port_memory.go).
+// source's object, with its names bound (port_link.go), the fault handler of
+// the PS1's memory is tested over the game's code (port_memory.go), and the
+// loader of the player's disc over a synthetic disc and the player's, when
+// it is there (port_loader.go).
 package main
 
 import (
@@ -178,11 +179,13 @@ func validatePort(config *projectConfig, fail func(string, ...any)) {
 
 // portSourcesCMake is build/<edition>/sources.cmake, which the port's CMake
 // project includes: the edition's options, the sources it compiles and the
-// ones target/port.yaml lists, as paths from the repository root.
+// ones target/port.yaml lists, as paths from the repository root, and the
+// loader's table beside it.
 func portSourcesCMake(edition *buildEdition, compiled, pending []string) []byte {
 	var out bytes.Buffer
 	fmt.Fprintf(&out, "# Written by make build EDITION=%s from target/.\n", edition.Name)
 	fmt.Fprintf(&out, "set(FFT_PORT_OPTIONS %s)\n", strings.Join(edition.Options, " "))
+	fmt.Fprintf(&out, "set(FFT_PORT_LOADER_TABLE ${CMAKE_CURRENT_LIST_DIR}/%s)\n", portLoaderTableName)
 	for _, list := range []struct {
 		name    string
 		sources []string
@@ -221,8 +224,8 @@ func portTargetSelection(selection string) ([]string, error) {
 // compiled for each of targets in build/<edition>/<target>, with PSY-Z and
 // SDL3, then each source target/port.yaml lists built apart, which must
 // still fail, then the copy of its object each compiled function row gets,
-// with its names bound (bindPort), the traps, and the test of the fault
-// handler (testPortMemory).
+// with its names bound (bindPort), the traps, and the tests of the fault
+// handler (testPortMemory) and of the loader (testPortLoader).
 func (p project) buildPort(config *projectConfig, edition *buildEdition, targets []string) error {
 	for _, file := range []string{psyzCMakeFile, sdlCMakeFile} {
 		if _, err := os.Stat(filepath.Join(p.root, file)); err != nil {
@@ -251,11 +254,21 @@ func (p project) buildPort(config *projectConfig, edition *buildEdition, targets
 	if err := writeFileIfChanged(sourcesFile, portSourcesCMake(edition, compiled, pending)); err != nil {
 		return err
 	}
+	table, counts, err := portLoaderTable(config, edition)
+	if err != nil {
+		return err
+	}
+	if err := writeFileIfChanged(filepath.Join(out, portLoaderTableName), table); err != nil {
+		return err
+	}
 	jobs, err := toolJobs()
 	if err != nil {
 		return err
 	}
 	fmt.Printf("port: %d C sources, %d of them listed in %s\n", len(compiled)+len(pending), len(pending), portPath)
+	fmt.Printf("port: the loader's table (%s): %d modules, %d function rows, %d function words (%d more in Psy-Q's own tables, which PSY-Z replaces), %d data edits of %s, %d disc files\n",
+		p.relative(filepath.Join(out, portLoaderTableName)), counts.modules, counts.rows, counts.words, counts.psyq, counts.edits,
+		strings.Join(edition.Options, " "), counts.files)
 	for _, target := range targets {
 		dir := filepath.Join(out, target)
 		// The traps' source, which bindPort writes after the build, is one of
@@ -294,6 +307,9 @@ func (p project) buildPort(config *projectConfig, edition *buildEdition, targets
 			target, len(link.waiting[portWaitsPSYZ]), len(link.waiting[portWaitsTwin]), len(link.waiting[portWaitsPending]),
 			p.relative(filepath.Join(dir, "link", "report.txt")))
 		if err := p.testPortMemory(dir, target, jobs); err != nil {
+			return err
+		}
+		if err := p.testPortLoader(dir, target, jobs); err != nil {
 			return err
 		}
 	}
