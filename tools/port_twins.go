@@ -27,7 +27,7 @@ type portTwin struct {
 }
 
 // portTwinCode is twin_code.h: for each twin, its routine's words, text's
-// parts, and one entry of the table routines.
+// parts, and one entry of the table routines, under its name in the port.
 func portTwinCode(prefix string, twins []portTwin, text [][]byte) []byte {
 	var out bytes.Buffer
 	out.WriteString("/* Written by make build EDITION=port from the routines in assembly: each one's\n" +
@@ -48,7 +48,7 @@ func portTwinCode(prefix string, twins []portTwin, text [][]byte) []byte {
 	fmt.Fprintf(&out, "\nstatic routine_t routines[%d] = {\n", len(twins))
 	for index, twin := range twins {
 		fmt.Fprintf(&out, "    {%s, twin_%d, 0x%08x, %d, words_%d, hits_%d},\n",
-			cStringLiteral(twin.f.Name), index, twin.f.Addr, len(text[index])/4, index, index)
+			cStringLiteral(twin.native), index, twin.f.Addr, len(text[index])/4, index, index)
 	}
 	out.WriteString("};\n")
 	return out.Bytes()

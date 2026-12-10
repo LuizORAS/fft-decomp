@@ -25,7 +25,6 @@ pending:
   - {source: src/main/main_unit_generate_base_raw_stats.c, why: "pins variables to MIPS registers (register ... __asm__)"}
   - {source: src/shared/memory/mem_copy_bytes_nonempty.c, why: "pins variables to MIPS registers and runs MIPS instructions"}
   - {source: src/shared/text/text_skip_to_entry.c, why: "runs MIPS instructions"}
-  - {source: src/shared/thread/thread_get_current_global_pointer.c, why: "reads the MIPS $gp register"}
   - {source: src/world/world_menu_draw_animated_cursor.c, why: "pins variables to MIPS registers (register ... __asm__)"}
   - {source: src/world/world_thread_get_current_parameter_1.c, why: "pins variables to MIPS registers and runs MIPS instructions"}
   - {source: src/world/world_thread_get_current_parameter_2.c, why: "pins variables to MIPS registers and runs MIPS instructions"}

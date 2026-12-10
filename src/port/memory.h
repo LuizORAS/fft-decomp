@@ -4,6 +4,9 @@
  * addresses, and the fault handler for the RAM's mirrors (memory.c). */
 #include <stdint.h>
 
+#define RAM_ADDR  0x80000000u
+#define RAM_BYTES 0x200000u
+
 /* Maps the RAM and the scratchpad and installs the fault handler; 0 when the
  * system holds one of their addresses, after saying which. */
 int port_memory_init(void);

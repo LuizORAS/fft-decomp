@@ -1712,9 +1712,9 @@ compiles.
 - `world_menu_clear_render_buffer`: WORLD's byte-identical twin.
   Fixed under `PORT`: `memset`.
 - `thread_yield` (BATTLE and WORLD): switches threads by saving and restoring
-  `$sp`, `k0`, `k1`, `$gp` and the callee-saved registers in `g_threads`; a
-  native build needs another context switch (fibers, `ucontext` or host
-  threads).
+  `$sp`, `k0`, `k1`, `$gp` and the callee-saved registers in `g_threads`.
+  Fixed under `PORT`: the same choice of thread in C, and the system's own
+  switch between stacks (Windows's fibers, Linux's `ucontext`).
 - `battle_util_mul_div_s64`: a 64-bit multiply and divide by shift and
   subtract with its registers in the scratchpad.
   Fixed under `PORT`: the same steps over 64-bit integers, which keep the
@@ -1729,6 +1729,7 @@ compiles.
   Fixed under `PORT`: the same.
 - `thread_call_on_main_stack` (BATTLE and WORLD): calls
   `g_thread_call_target` on the main loop's stack by replacing `$sp` and
-  keeps its return address in `g_thread_call_saved_ra`; a native build
-  calls the target directly or on its own main-context stack.
+  keeps its return address in `g_thread_call_saved_ra`.
+  Fixed under `PORT`: a plain call, since a thread's stack there is large
+  enough.
 

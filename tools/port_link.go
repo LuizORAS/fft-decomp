@@ -399,13 +399,13 @@ type portLink struct {
 // report, and what the stop says of the function.
 const (
 	portWaitsPSYZ    = "Psy-Q functions PSY-Z does not give yet (C4)"
-	portWaitsTwin    = "routines in assembly, which wait for their C twins (C2)"
+	portWaitsTwin    = "routines in assembly without their C twins"
 	portWaitsPending = "functions of the sources " + portPath + " lists (C3)"
 )
 
 var portStopSays = map[string]string{
 	portWaitsPSYZ:    "a Psy-Q function PSY-Z does not give yet (C4)",
-	portWaitsTwin:    "a routine in assembly whose C twin the port does not have yet (C2)",
+	portWaitsTwin:    "a routine in assembly without its C twin",
 	portWaitsPending: "a function of a source " + portPath + " lists (C3)",
 }
 

@@ -37,8 +37,6 @@
 #    error "memory.c decodes 32-bit x86 instructions only"
 #endif
 
-#define RAM_ADDR        0x80000000u
-#define RAM_BYTES       0x200000u
 #define SCRATCHPAD_ADDR 0x1F800000u
 #define PAGE_BYTES      0x1000u
 /* The addresses below which neither system maps memory. */

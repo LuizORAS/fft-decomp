@@ -6,8 +6,9 @@
  *
  * BIN is scus-94221.bin in the current directory when not given. The program
  * ends with status 2 when it cannot start (the memory, or the disc), 3 on a
- * fault memory.c does not do again, and 4 when the game reaches a trap or a
- * function the port has no body for yet (port_trap). */
+ * fault memory.c does not do again or a thread threads.c cannot run, and 4
+ * when the game reaches a trap or a function the port has no body for yet
+ * (port_trap). */
 #include <stdio.h>
 #include <stdlib.h>
 

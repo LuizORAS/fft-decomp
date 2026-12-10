@@ -27,7 +27,7 @@ static uint32_t hits_1[1];
 
 static routine_t routines[2] = {
     {"battle_first", twin_0, 0x80067000, 2, words_0, hits_0},
-    {"sound_queue", twin_1, 0x80067010, 1, words_1, hits_1},
+    {"battle.sound_queue", twin_1, 0x80067010, 1, words_1, hits_1},
 };
 `
 	if got != want {

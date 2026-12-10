@@ -70,7 +70,7 @@ remain excluded. Never modify `meta/`.
 | `src/<module>/` | One C file per function, named after it (a `.s` file for an original hand-written routine, with the C twin only the port compiles beside it) |
 | `src/shared/<subsystem>/` | Proven shared implementations: one source compiled at every original entry that runs it, bound per module with `source:` and `source_symbol` in `target/` |
 | `src/lib/psyq/<library>/`, `src/lib/suzuki/` | Byte-exact library reconstructions, registered with explicit `source:` paths in their original module |
-| `src/port/` | The native port's CMake project (`CMakeLists.txt`), a toolchain file per target (`cmake/`), its platform layer (the program's `main.c`, the game's reset, `reset.c`, the PS1's memory, `memory.c`, and the loader of the player's disc, `loader.c` with `disc.c` and `sha256.c`) and the platform's tests (`test/`) |
+| `src/port/` | The native port's CMake project (`CMakeLists.txt`), a toolchain file per target (`cmake/`), its platform layer (the program's `main.c`, the game's reset, `reset.c`, and threads, `threads.c`, the PS1's memory, `memory.c`, and the loader of the player's disc, `loader.c` with `disc.c` and `sha256.c`) and the platform's tests (`test/`) |
 | `include/fft/` | Module headers (`main.h`, `world.h`, `wldcore.h`, `open.h`, `effect.h`, `event_<overlay>.h`), BATTLE's subsystem headers (`battle_<subsystem>.h`, all included by `battle.h`) and shared type headers (`data.h`, `gfx.h`, `map.h`, `memory.h`, `menu.h`, `menu_script.h`, `script.h`, `sound.h`, `thread.h`, `unit.h`), plus `disc.h` and `ram.h`, generated from `target/disc.yaml` and `target/ram.yaml`, and `port.h`, what the port's platform gives the game's code |
 | `include/psx/` | Psy-Q SDK, library and PS1 hardware declarations (keep SDK names and signatures) |
 | `target/*.yaml` | Every disc module: functions with hashes, data names, libraries, regions |
@@ -570,17 +570,23 @@ with both discs byte-identical. The PS1 commands refuse the port edition;
   routine (`src/port/test/twin_test.c`): the routine's words, from the `.s`,
   run in a small interpreter of the R3000, then the port's copy of the twin
   runs, over the same RAM, GTE and arguments, and the two must leave the
-  same. A twin that does not do what its routine does on the PS1 (the
-  stack's, the reset's) or does nothing is listed there instead. The
-  routine's "Hand-written assembly" entry ends "Fixed under `PORT`", which
-  `make check-config` checks.
+  same, or go on with the same thread. A twin that does not do what its
+  routine does on the PS1 (the stack's, the reset's) or does nothing is
+  listed there instead. The routine's "Hand-written assembly" entry ends
+  "Fixed under `PORT`", which `make check-config` checks.
 - The game's code under `PORT` reaches the platform through functions named
   `port_…`, which `src/port/` defines and `include/fft/port.h` declares, and
   PSY-Z's, named `Psyz_…`; the GTE in C is `psx/gte_port.h`'s operations. A
   call to an undeclared function fails to compile in the port.
+- A thread of the game runs on a host stack of its own, outside the PS1's
+  memory (`src/port/threads.c`): a fiber on Windows, a `ucontext` elsewhere,
+  all in the program's one thread of the system. Its slot's saved stack
+  pointer, which is the stack's top until the thread first runs, names its
+  host thread, so a copy of a slot keeps its thread.
 - A reset of the game goes back to the program's base and starts the game
   loop again (`src/port/reset.c`, `longjmp`), as the PS1's routine does by
-  reloading the stack pointer `main` saved.
+  reloading the stack pointer `main` saved. A thread that resets goes to the
+  program's own stack first.
 
 ## Matching levers
 

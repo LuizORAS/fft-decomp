@@ -7,7 +7,11 @@
  * interpreter also stops on what the PS1 would not do as written: a register
  * read in the delay slot of its load, an unaligned access, an add that
  * traps, a callee-saved register not restored. The GTE is PSY-Z's on both
- * sides. Last, the reset (reset.c) goes back to the game loop.
+ * sides.
+ *
+ * The thread switches run as the game's threads do (threads.c): at each one
+ * the routine's words say which thread goes on, and that one must, with its
+ * stack as it left it. Last, the reset (reset.c) goes back to the game loop.
  *
  *   fft_twin_test [SCALE [SEED]]
  *
@@ -43,9 +47,8 @@ void Psyz_GteDataWrite(unsigned reg, unsigned value);
 void Psyz_GteCtrlWrite(unsigned reg, unsigned value);
 void Psyz_GteCommand(unsigned command);
 
-#define RAM       ((uint8_t*)0x80000000u)
-#define RAM_BYTES 0x200000u
-#define RAM_END   (0x80000000u + RAM_BYTES)
+#define RAM     ((uint8_t*)RAM_ADDR)
+#define RAM_END (RAM_ADDR + RAM_BYTES)
 /* Where the tests put their data, clear of the globals they set, and the
  * interpreter's stack, of which a routine uses STACK_BYTES. */
 #define ARENA       0x80180000u
@@ -93,7 +96,13 @@ static void fill(uint32_t address, uint32_t bytes) {
 /* ---- the interpreter ---- */
 
 static uint32_t reg[32], hi, lo;
+/* The registers the routine starts with, random but for its arguments. */
+static uint32_t entered[32];
 static const char* running;
+/* What a routine calls, at address: it leaves its result in reg[2]. */
+static void (*called)(uint32_t address);
+/* Whether the routine goes on as another thread, with its registers. */
+static int switches;
 
 static void stops(const char* what, uint32_t pc) {
     printf("twin test: %s: %s at 0x%08x\n", running, what, pc);
@@ -120,7 +129,7 @@ static uint32_t added(int32_t a, int32_t b, uint32_t pc) {
 
 /* Runs routine's words with four arguments; returns $v0. */
 static uint32_t interpret(routine_t* routine, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
-    uint32_t saved[32], pc = routine->address, next = pc + 4;
+    uint32_t pc = routine->address, next = pc + 4;
     uint32_t loaded = 0; /* the register the previous instruction loads */
     int i;
 
@@ -129,7 +138,7 @@ static uint32_t interpret(routine_t* routine, uint32_t a0, uint32_t a1, uint32_t
         reg[i] = any();
     }
     reg[0] = 0, reg[4] = a0, reg[5] = a1, reg[6] = a2, reg[7] = a3, reg[29] = STACK, reg[31] = RETURN;
-    memcpy(saved, reg, sizeof saved);
+    memcpy(entered, reg, sizeof entered);
     while (pc != RETURN) {
         uint32_t index = (pc - routine->address) / 4, word, op, rs, rt, rd, shift, function, target = next + 4;
         uint32_t previous = loaded;
@@ -138,7 +147,19 @@ static uint32_t interpret(routine_t* routine, uint32_t a0, uint32_t a1, uint32_t
         int64_t product;
 
         if (pc < routine->address || index >= routine->count) {
-            stops("a jump out of the routine", pc);
+            if (called == NULL) {
+                stops("a jump out of the routine", pc);
+            }
+            called(pc);
+            /* What a call may change. */
+            for (i = 1; i < 26; i++) {
+                if (i != 2 && (i < 16 || i > 23)) {
+                    reg[i] = any();
+                }
+            }
+            pc = reg[31];
+            next = pc + 4;
+            continue;
         }
         word = routine->words[index];
         routine->hits[index]++;
@@ -150,8 +171,8 @@ static uint32_t interpret(routine_t* routine, uint32_t a0, uint32_t a1, uint32_t
         /* A load's register is not there yet in the next instruction. */
         if (op == 0) {
             reads_rs = function > 3;
-            reads_rt = function != 8 && word != 0;
-        } else if (op == 2 || op == 15) {
+            reads_rt = function != 8 && function != 9 && word != 0;
+        } else if (op == 2 || op == 3 || op == 15) {
             reads_rs = 0;
         } else if (op == 4 || op == 5 || op == 40 || op == 41 || op == 43) {
             reads_rt = 1;
@@ -183,6 +204,10 @@ static uint32_t interpret(routine_t* routine, uint32_t a0, uint32_t a1, uint32_t
                 break;
             case 8: /* jr */
                 target = reg[rs];
+                break;
+            case 9: /* jalr */
+                target = reg[rs];
+                reg[rd] = pc + 8;
                 break;
             case 16: /* mfhi */
                 reg[rd] = hi;
@@ -244,6 +269,9 @@ static uint32_t interpret(routine_t* routine, uint32_t a0, uint32_t a1, uint32_t
                 target = next + immediate * 4;
             }
             break;
+        case 3: /* jal */
+            reg[31] = pc + 8;
+            /* fallthrough */
         case 2: /* j */
             target = (next & 0xf0000000u) | (word & 0x3ffffff) << 2;
             break;
@@ -329,8 +357,8 @@ static uint32_t interpret(routine_t* routine, uint32_t a0, uint32_t a1, uint32_t
         pc = next;
         next = target;
     }
-    for (i = 16; i < 32; i++) {
-        if (i != 24 && i != 25 && i != 26 && i != 27 && reg[i] != saved[i]) {
+    for (i = 16; i < 32 && !switches; i++) {
+        if (i != 24 && i != 25 && i != 26 && i != 27 && reg[i] != entered[i]) {
             stops("a callee-saved register not restored", pc);
         }
     }
@@ -675,21 +703,365 @@ static void test_map(int count) {
     }
 }
 
+/* ---- the threads ---- */
+
+/* A slot of g_threads (include/fft/thread.h): its size, its parts and how
+ * many BATTLE and WORLD have. */
+enum {
+    SLOT_BYTES = 0x400,
+    SLOT_REGISTERS = 0x10,
+    SLOT_STACK = 0x3c,
+    SLOT_CODE = 0x44,
+    SLOT_RUNNING = 0x48,
+    SLOT_TOP = 0x3f0,
+    SLOTS_MAX = 17
+};
+
+/* The registers a slot saves, in order. */
+static const int slot_registers[] = { 16, 17, 18, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31 };
+
+/* A module's threads: its two routines, its slots and its globals. */
+typedef struct scheduler {
+    const char *yield, *call;
+    int slots;
+    uint8_t* contexts;
+    uint32_t* threads;
+    int32_t* current;
+    uint32_t* target;
+} scheduler_t;
+
+#define GLOBAL(type, module, name)                                                                                     \
+    extern type module##_##name[] __asm__(LABEL(__USER_LABEL_PREFIX__, #module "." #name))
+GLOBAL(uint8_t, battle, g_thread_contexts);
+GLOBAL(uint32_t, battle, g_threads);
+GLOBAL(int32_t, battle, g_thread_current_id);
+GLOBAL(uint32_t, battle, g_thread_call_target);
+GLOBAL(uint8_t, world, g_thread_contexts);
+GLOBAL(uint32_t, world, g_threads);
+GLOBAL(int32_t, world, g_thread_current_id);
+GLOBAL(uint32_t, world, g_thread_call_target);
+
+static const scheduler_t schedulers[] = {
+    { "battle.thread_yield", "battle.thread_call_on_main_stack", 16, battle_g_thread_contexts, battle_g_threads,
+        battle_g_thread_current_id, battle_g_thread_call_target },
+    { "world.thread_yield", "world.thread_call_on_main_stack", 17, world_g_thread_contexts, world_g_threads,
+        world_g_thread_current_id, world_g_thread_call_target },
+};
+static const scheduler_t* scheduler;
+
+static uint32_t* slot_word(int slot, uint32_t offset) {
+    return (uint32_t*)(scheduler->contexts + slot * SLOT_BYTES + offset);
+}
+
+/* The thread each slot has, by the order they started in; what a thread
+ * finds in its slot's place tells whether it is still the slot's. */
+static unsigned thread_of[SLOTS_MAX], threads_started, thread_switches, threads_again;
+/* Whether the slot's thread next runs from the start of its code. */
+static int starts[SLOTS_MAX];
+
+static void start_thread(int slot, void (*code)(void)) {
+    *slot_word(slot, SLOT_STACK) = (uint32_t)(uintptr_t)slot_word(slot, SLOT_TOP);
+    *slot_word(slot, SLOT_CODE) = (uint32_t)(uintptr_t)code;
+    *slot_word(slot, SLOT_RUNNING) = any() | 1;
+    thread_of[slot] = ++threads_started;
+    starts[slot] = 1;
+}
+
+/* As thread_reset_scheduler leaves the slots; what follows the last one would
+ * read as a slot that runs. */
+static void reset_threads(const scheduler_t* module) {
+    scheduler = module;
+    memset(module->contexts, 0, module->slots * SLOT_BYTES);
+    *slot_word(module->slots, SLOT_RUNNING) = 1;
+    *module->threads = (uint32_t)(uintptr_t)module->contexts;
+    *module->current = 0;
+    *slot_word(0, SLOT_RUNNING) = 1;
+    memset(thread_of, 0, sizeof thread_of);
+    memset(starts, 0, sizeof starts);
+}
+
+/* The slot the last switch goes on with, and what its hook, which both the
+ * words and the twin call, saw. */
+static int next_slot, hooks, hook_slot;
+
+static void hook(void) {
+    hooks++;
+    hook_slot = *scheduler->current;
+}
+
+static void hook_called(uint32_t address) {
+    (void)address;
+    hook();
+}
+
+/* The twins' hooks, in the place of the game's. */
+void battle_script_route_event_input(void) {
+    hook();
+}
+
+void world_script_update_event_input_state(void) {
+    hook();
+}
+
+/* Where slot's thread goes on, or starts: it must be the one the words said. */
+static void goes_on(int slot, unsigned thread, int start) {
+    if (*scheduler->current != slot || next_slot != slot || thread_of[slot] != thread) {
+        differs(scheduler->yield, "the thread it goes on with");
+    }
+    if (starts[slot] != start) {
+        differs(scheduler->yield, start ? "a thread that starts again" : "a thread that does not start again");
+    }
+    starts[slot] = 0;
+    if (hooks != 1 || hook_slot != slot) {
+        differs(scheduler->yield, "its hook");
+    }
+}
+
+/* Runs slot's thread_yield: the words, with the slots as they are, then the
+ * twin, which goes on with another thread and comes back. */
+static void yield(int slot, unsigned thread) {
+    static uint8_t slots[SLOTS_MAX * SLOT_BYTES];
+    size_t bytes = scheduler->slots * SLOT_BYTES;
+    int i;
+
+    runs++;
+    thread_switches++;
+    memcpy(slots, scheduler->contexts, bytes);
+    for (i = 0; i < scheduler->slots; i++) {
+        *slot_word(i, SLOT_CODE) = RETURN;
+    }
+    hooks = 0, called = hook_called, switches = 1;
+    interpret(find(scheduler->yield), any(), any(), any(), any());
+    called = NULL, switches = 0;
+    next_slot = *scheduler->current;
+    if (hooks != 1 || hook_slot != next_slot) {
+        differs(scheduler->yield, "the hook of its words");
+    }
+    for (i = 0; i < (int)(sizeof slot_registers / sizeof *slot_registers); i++) {
+        if (*slot_word(slot, SLOT_REGISTERS + 4 * i) != entered[slot_registers[i]]
+            || *slot_word(next_slot, SLOT_REGISTERS + 4 * i) != reg[slot_registers[i]]) {
+            differs(scheduler->yield, "the registers of its words");
+        }
+    }
+    memcpy(scheduler->contexts, slots, bytes);
+    *scheduler->current = slot;
+
+    hooks = 0;
+    find(scheduler->yield)->twin(0, 0, 0, 0);
+    goes_on(slot, thread, 0);
+}
+
+/* A frame of the stack at 16 bytes, as GCC's code expects it. */
+static int __attribute__((noinline)) aligned(void) {
+    char __attribute__((aligned(16))) bytes[16];
+    __asm__("" : : "r"(bytes) : "memory");
+    return (uintptr_t)bytes % 16 == 0;
+}
+
+/* Yields with depth frames on the stack, each as the thread left it. */
+static void __attribute__((noinline)) yield_deep(int depth, int slot, unsigned thread) {
+    volatile uint32_t frame[256];
+    uint32_t first = any(), i;
+    for (i = 0; i < 256; i++) {
+        frame[i] = first + i;
+    }
+    if (depth > 0) {
+        yield_deep(depth - 1, slot, thread);
+    } else {
+        yield(slot, thread);
+    }
+    for (i = 0; i < 256; i++) {
+        if (frame[i] != first + i) {
+            differs(scheduler->yield, "a thread's stack");
+            return;
+        }
+    }
+}
+
+static uint32_t call_arguments[4], call_result;
+
+static uint32_t call_target(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
+    call_arguments[0] = a0, call_arguments[1] = a1, call_arguments[2] = a2, call_arguments[3] = a3;
+    return call_result;
+}
+
+static void target_called(uint32_t address) {
+    if (address != *scheduler->target) {
+        differs(scheduler->call, "what its words call");
+    }
+    reg[2] = call_target(reg[4], reg[5], reg[6], reg[7]);
+}
+
+/* Calls g_thread_call_target through the words, with the main loop's saved
+ * stack in the interpreter's, and through the twin. */
+static void call_on_main_stack(void) {
+    routine_t* routine = find(scheduler->call);
+    uint32_t arguments[4], result, main_stack = *slot_word(0, SLOT_STACK);
+    int i;
+
+    runs++;
+    for (i = 0; i < 4; i++) {
+        arguments[i] = any();
+    }
+    for (i = 0; i < 2; i++) {
+        call_result = any();
+        memset(call_arguments, 0, sizeof call_arguments);
+        if (i == 0) {
+            *scheduler->target = ARENA;
+            *slot_word(0, SLOT_STACK) = STACK - 0x100;
+            called = target_called;
+            result = interpret(routine, arguments[0], arguments[1], arguments[2], arguments[3]);
+            called = NULL;
+            *slot_word(0, SLOT_STACK) = main_stack;
+        } else {
+            *scheduler->target = (uint32_t)(uintptr_t)call_target;
+            result = routine->twin(arguments[0], arguments[1], arguments[2], arguments[3]);
+        }
+        if (result != call_result || memcmp(call_arguments, arguments, sizeof arguments) != 0) {
+            differs(scheduler->call, "the arguments or the result");
+        }
+    }
+}
+
+/* A thread that never ends. */
+static void runs_on(void) {
+    int slot = *scheduler->current;
+    unsigned thread = thread_of[slot];
+    goes_on(slot, thread, 1);
+    if (!aligned()) {
+        differs(scheduler->yield, "a thread's stack: it is not aligned");
+    }
+    for (;;) {
+        if (below(4) == 0) {
+            call_on_main_stack();
+        }
+        yield_deep(below(20), slot, thread);
+    }
+}
+
+/* One that ends, as with thread_exit_current. */
+static void ends(void) {
+    int slot = *scheduler->current;
+    unsigned thread = thread_of[slot];
+    goes_on(slot, thread, 1);
+    yield_deep(below(20), slot, thread);
+    *slot_word(slot, SLOT_RUNNING) = 0;
+    yield(slot, thread);
+    starts[slot] = 1; /* resumed, it returns */
+}
+
+/* One that returns after a yield, and so starts again. */
+static void starts_again(void) {
+    static unsigned last;
+    int slot = *scheduler->current;
+    unsigned thread = thread_of[slot];
+    goes_on(slot, thread, 1);
+    threads_again += thread == last;
+    last = thread;
+    yield(slot, thread);
+    starts[slot] = 1;
+}
+
+static uint32_t __attribute__((noinline, aligned(64))) read_word(const volatile uint32_t* address) {
+    return *address;
+}
+
+static uint32_t low_word;
+
+/* One that reads through a null pointer, which memory.c's handler does on
+ * the RAM. */
+static void reads_low(void) {
+    goes_on(1, thread_of[1], 1);
+    low_word = read_word((const volatile uint32_t*)(uintptr_t)0x100);
+    for (;;) {
+        yield(1, thread_of[1]);
+    }
+}
+
+/* The main loop: it starts, stops and resumes threads at random, and copies
+ * a slot to put it back later, as the game does with the event's. */
+static void test_threads(const scheduler_t* module, int count) {
+    static void (*const codes[])(void) = { runs_on, ends, starts_again };
+    uint8_t* copy = (uint8_t*)(uintptr_t)(ARENA + 0x1000);
+    unsigned copied = 0;
+    int i, copy_slot = 0, copy_starts = 0;
+
+    reset_threads(module);
+    for (i = 0; i < count; i++) {
+        int slot = 1 + below(module->slots - 1);
+        switch (below(6)) {
+        case 0:
+        case 1:
+            start_thread(slot, codes[below(3)]);
+            break;
+        case 2:
+            *slot_word(slot, SLOT_RUNNING) = 0;
+            break;
+        case 3:
+            *slot_word(slot, SLOT_RUNNING) = thread_of[slot] != 0 ? any() | 1 : 0;
+            break;
+        case 4:
+            if (copied == 0) {
+                copy_slot = slot;
+                copied = thread_of[slot];
+                copy_starts = starts[slot];
+                memcpy(copy, slot_word(slot, 0), SLOT_BYTES);
+            } else if (below(20) == 0) {
+                memcpy(slot_word(copy_slot, 0), copy, SLOT_BYTES);
+                thread_of[copy_slot] = copied;
+                starts[copy_slot] = copy_starts;
+                *slot_word(copy_slot, SLOT_RUNNING) = 1;
+                memset(copy, 0, SLOT_BYTES);
+                copied = 0;
+            }
+            break;
+        default:
+            call_on_main_stack();
+        }
+        yield(0, 0);
+    }
+}
+
+/* A fault on a thread's stack, in place of the program's. */
+static void test_thread_fault(void) {
+    uint32_t* low = (uint32_t*)(RAM + 0x100);
+    port_memory_add_game_code((const void*)read_word, (const char*)read_word + 16);
+    *low = any();
+    reset_threads(&schedulers[0]);
+    start_thread(1, reads_low);
+    yield(0, 0);
+    if (low_word != *low) {
+        differs(scheduler->yield, "a word a thread reads through a null pointer");
+    }
+}
+
 /* ---- the reset ---- */
 
 static int loops;
 static uintptr_t loop_frame;
+static void* program_thread;
 
-/* A frame deep in the game, from which it resets. */
+/* Resets, and never returns. */
+static void reset(void) {
+    uint32_t stored = 0;
+    find("main_restore_game_loop_stack_pointer")->twin((uint32_t)(uintptr_t)&stored, 0, 0, 0);
+    differs("main_restore_game_loop_stack_pointer", "where it goes: it returned");
+}
+
+/* A frame deep in the game, from which it resets, or a thread it starts
+ * does. */
 static int __attribute__((noinline)) reset_from(int depth) {
     volatile char frame[512];
-    uint32_t stored = 0;
     frame[0] = depth;
     if (depth > 0) {
         return reset_from(depth - 1) + frame[0];
     }
-    find("main_restore_game_loop_stack_pointer")->twin((uint32_t)(uintptr_t)&stored, 0, 0, 0);
-    differs("main_restore_game_loop_stack_pointer", "where it goes: it returned");
+    if (loops % 2 == 0) {
+        reset_threads(&schedulers[loops / 2 % 2]);
+        start_thread(3, reset);
+        find(scheduler->yield)->twin(0, 0, 0, 0);
+    }
+    reset();
     return 0;
 }
 
@@ -702,6 +1074,9 @@ void main_system_run_game_loop(void) {
         differs("main_restore_game_loop_stack_pointer", "the stack it goes back to");
     }
     loop_frame = loops > 1 ? place : 0;
+    if (port_thread_current() != program_thread) {
+        differs("main_restore_game_loop_stack_pointer", "the thread it goes back to");
+    }
     if (loops < 5) {
         reset_from(loops * 20);
     }
@@ -716,6 +1091,7 @@ static void game_main(void) {
 void (*const port_game_main)(void) = game_main;
 
 static void test_reset(void) {
+    program_thread = port_thread_current();
     port_run_game();
     if (loops != 5) {
         differs("main_restore_game_loop_stack_pointer", "the loops it starts");
@@ -795,14 +1171,20 @@ int main(int argc, char** argv) {
     test_font_glyphs(400 * scale);
     test_blits(400 * scale);
     test_map(1000 * scale);
+    test_threads(&schedulers[0], 1000 * scale);
+    test_threads(&schedulers[1], 1000 * scale);
+    test_thread_fault();
     test_reset();
+    if (threads_again == 0) {
+        differs("thread_yield", "code that returns: it did not start again");
+    }
     compared = check_coverage();
     if (differences != 0) {
         printf("twin test: %d differences\n", differences);
         return 1;
     }
     printf("twin test: passed: %d routines in assembly and their C twins agree over %u runs (%u map polygons, %u of "
-           "them drawn), and the reset goes back to the game loop\n",
-        compared, runs, map_polygons, map_linked);
+           "them drawn; %u thread switches), and the reset goes back to the game loop\n",
+        compared, runs, map_polygons, map_linked, thread_switches);
     return 0;
 }

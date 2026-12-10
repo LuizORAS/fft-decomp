@@ -62,10 +62,10 @@ endif()
 add_library(fft_traps OBJECT EXCLUDE_FROM_ALL ${CMAKE_BINARY_DIR}/link/traps.c)
 fft_port_game(fft_traps)
 
-# The port's platform layer: the PS1's memory (memory.c), the loader of the
-# player's disc (loader.c), the reset (reset.c) and the program's main
-# (main.c), in C99 with the system's headers and what they give the game's
-# code (include/fft/port.h).
+# The port's platform layer: the PS1's memory (memory.c), the game's threads
+# (threads.c), the reset (reset.c), the loader of the player's disc
+# (loader.c) and the program's main (main.c), in C99 with the system's
+# headers and what they give the game's code (include/fft/port.h).
 function(fft_port_platform target)
     set_target_properties(${target} PROPERTIES C_STANDARD 99 C_EXTENSIONS ON)
     target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${FFT_ROOT}/include)
@@ -77,7 +77,7 @@ endfunction()
 
 # This library does not see PSY-Z's headers, whose setjmp.h (the PS1's) would
 # hide the system's from reset.c.
-add_library(fft_platform STATIC memory.c reset.c)
+add_library(fft_platform STATIC memory.c reset.c threads.c)
 fft_port_platform(fft_platform)
 
 # The loader reads the disc (disc.c), checks it with SHA-256 (sha256.c)
