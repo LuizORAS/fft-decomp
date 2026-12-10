@@ -1,6 +1,6 @@
 // port_loader.go writes the table of the port's loader (src/port/loader.c)
 // from target/ and tests the loader. The loader reads the player's disc,
-// loads MAIN, and gives each sector the game reads with the port's changes:
+// loads MAIN, and gives each sector of the disc with the port's changes:
 // the native address in each data word that holds a function's, and the
 // data edits of the edition's options. The table says what it needs of the
 // original disc, without its bytes: each file's place and size, each
