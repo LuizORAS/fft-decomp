@@ -330,6 +330,33 @@ func TestRenameFunctionAllowsSDKNamesInLocalsCommentsAndCalls(t *testing.T) {
 	}
 }
 
+func TestRenameFunctionMovesAnAssemblyRoutinesTwin(t *testing.T) {
+	p := validTestProject(t)
+	main := strings.Replace(readTestFile(t, p, "target/main.yaml"), "name: main_first, hash: ", "name: main_first, asm: \"traps\", hash: ", 1)
+	writeSymbolRenameFixture(t, p.root, "target/main.yaml", main)
+	if err := os.Remove(filepath.Join(p.root, "src/main/main_first.c")); err != nil {
+		t.Fatal(err)
+	}
+	writeSymbolRenameFixture(t, p.root, "src/main/main_first.s", "main_first:\n\tjr\t$ra\n\tnop\n")
+	writeSymbolRenameFixture(t, p.root, "src/main/main_first.c", "void main_first(void) {}\n")
+	if err := p.symbolsCommand([]string{"rename-function", "--old", "main_first", "--new", "main_begin"}); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{
+		"src/main/main_begin.s": "main_begin:\n\tjr\t$ra\n\tnop\n",
+		"src/main/main_begin.c": "void main_begin(void) {}\n",
+	} {
+		if got := readTestFile(t, p, path); got != want {
+			t.Fatalf("%s = %q", path, got)
+		}
+	}
+	for _, path := range []string{"src/main/main_first.s", "src/main/main_first.c"} {
+		if _, err := os.Stat(filepath.Join(p.root, path)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s stays: %v", path, err)
+		}
+	}
+}
+
 func TestRenameFunctionRejectsRealSourceDefinitionsWithoutWrites(t *testing.T) {
 	for _, declaration := range []string{
 		"void close(void) {}",

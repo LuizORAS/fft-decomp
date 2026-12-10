@@ -690,7 +690,7 @@ type symbolRename struct {
 // renameSymbols renames functions (function true) or data symbols across the
 // configuration, every source under src/ and include/ and the Markdown
 // documents. A function definition rename also moves its source file to
-// <dir>/<new>.c.
+// <dir>/<new>.c (a routine in assembly's to <new>.s, and its C twin).
 func (p project) renameSymbols(renames []symbolRename, function, dryRun bool) (result symbolMutationResult, err error) {
 	seen := make(map[string]bool)
 	for _, rename := range renames {
@@ -720,6 +720,12 @@ func (p project) renameSymbols(renames []symbolRename, function, dryRun bool) (r
 				}
 				if from != "" {
 					moves = append(moves, move{from, to})
+				}
+				// The C twin of a routine in assembly moves with it.
+				if twin := twinSource(from); filepath.Ext(from) == ".s" {
+					if _, err := os.Stat(filepath.Join(p.root, filepath.FromSlash(twin))); err == nil {
+						moves = append(moves, move{twin, twinSource(to)})
+					}
 				}
 			} else if err := renameConfigData(config, rename.oldName, rename.newName); err != nil {
 				return err

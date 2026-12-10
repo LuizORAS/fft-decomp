@@ -389,6 +389,8 @@ type portLink struct {
 	waiting   map[string][]string
 	psyq      map[string][]string // the Psy-Q functions bound each way
 	runtime   []string
+	twins     []portTwin      // the copies of the routines in assembly's C twins
+	prefix    string          // what the target puts before a C name
 	functions []string        // the copies' functions, by their names in the port
 	game      map[string]bool // every name the copies define
 }
@@ -397,13 +399,13 @@ type portLink struct {
 // report, and what the stop says of the function.
 const (
 	portWaitsPSYZ    = "Psy-Q functions PSY-Z does not give yet (C4)"
-	portWaitsTwin    = "routines in assembly, which wait for their C twins (C1, C2)"
+	portWaitsTwin    = "routines in assembly, which wait for their C twins (C2)"
 	portWaitsPending = "functions of the sources " + portPath + " lists (C3)"
 )
 
 var portStopSays = map[string]string{
 	portWaitsPSYZ:    "a Psy-Q function PSY-Z does not give yet (C4)",
-	portWaitsTwin:    "a routine in assembly whose C twin the port does not have yet (C1, C2)",
+	portWaitsTwin:    "a routine in assembly whose C twin the port does not have yet (C2)",
 	portWaitsPending: "a function of a source " + portPath + " lists (C3)",
 }
 
@@ -445,6 +447,13 @@ func psyqBinding(name string, psyz map[string]bool) (target, way string) {
 		return name, portPsyqSystem
 	}
 	return "", ""
+}
+
+// portPlatformName reports whether name is one the port's own code gives the
+// game's code under PORT: PSY-Z's, whose own names start with Psyz_, or
+// src/port/'s, whose names start with port_.
+func portPlatformName(name string, psyz map[string]bool) bool {
+	return strings.HasPrefix(name, "port_") || strings.HasPrefix(name, "Psyz_") && psyz[name]
 }
 
 // The libraries of the port's program that CMake builds in a target's
@@ -497,8 +506,9 @@ func readArchiveSymbols(path, prefix string) (map[string]bool, error) {
 // that row and its code in the game's section, and writes dir/link: the
 // globals at their PS1 addresses (globals.ld), the traps and the stops
 // (traps.c), each row's function and the marks around the game's code
-// (native.c), the copies the program links (objects.rsp) and what still has
-// no body (report.txt). It fails on a name that nothing binds, on a call
+// (native.c), the copies the program links (objects.rsp), those of the C
+// twins alone for their test (twins.rsp) and what still has no body
+// (report.txt). It fails on a name that nothing binds, on a call
 // bound to a global, on a name two copies define and on one of the game's
 // that PSY-Z or SDL3 defines.
 func (p project) bindPort(config *projectConfig, dir string, pending map[string]bool, jobs int) (*portLink, error) {
@@ -517,8 +527,8 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 	for _, m := range config.Modules {
 		for index := range m.Functions {
 			f := &m.Functions[index]
-			source := m.sourceOf(f)
-			if f.Asm != "" || filepath.Ext(source) != ".c" || strings.HasPrefix(source, psyqLibraryDir) || pending[source] {
+			source := m.portSourceOf(f)
+			if source == "" || pending[source] {
 				continue
 			}
 			if _, ok := objects[source]; !ok {
@@ -551,6 +561,7 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 	binder := newPortBinder(config)
 	link := &portLink{labels: map[string]uint32{}, traps: map[string]string{}, stops: map[string]string{},
 		waiting: map[string][]string{}, psyq: map[string][]string{}, game: map[string]bool{}}
+	link.prefix = prefix
 	var problems []string
 	bound := make([]map[string]portBinding, len(rows))
 	var data []portBinding
@@ -569,7 +580,7 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 			}
 			binding, ok := binder.bind(row.module, row.f, name)
 			if !ok {
-				if compilerEmitted(name) {
+				if compilerEmitted(name) || portPlatformName(name, psyz) {
 					runtime[name] = true
 				} else {
 					problems = append(problems, fmt.Sprintf("%s %s uses %s, which no row binds", row.module.ID, row.f.Name, name))
@@ -614,6 +625,9 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 			link.qualified++
 		}
 		link.functions = append(link.functions, native)
+		if row.f.Twin != "" {
+			link.twins = append(link.twins, portTwin{row.module, row.f, native, filepath.Join(dir, "rows", row.module.ID, row.f.Name+".o")})
+		}
 		by := row.module.ID + " " + row.f.Name
 		renames := map[string]string{}
 		if symbol := row.f.sourceSymbol(); symbol != native {
@@ -650,9 +664,9 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 						addWaiting(psyqWays, way, binding.name)
 						target = bound
 					}
-				case callee.Asm != "":
+				case callee.Asm != "" && callee.Twin == "":
 					kind = portWaitsTwin
-				case pending[source]:
+				case pending[config.byID[binding.module].portSourceOf(callee)]:
 					kind = portWaitsPending
 				}
 				if kind != "" {
@@ -731,14 +745,20 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 	if err != nil {
 		return nil, err
 	}
-	var objectList bytes.Buffer
+	var objectList, twinList bytes.Buffer
 	for _, c := range copies {
 		objectList.WriteString(c.copy + "\n")
 	}
-	// The program's link depends on the list, which stands for the copies.
+	for _, twin := range link.twins {
+		twinList.WriteString(twin.object + "\n")
+	}
+	// The links of the program and of the twins' test depend on the lists,
+	// which stand for the copies.
 	if written > 0 {
-		if err := os.Remove(filepath.Join(dir, "link", "objects.rsp")); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, err
+		for _, name := range []string{"objects.rsp", "twins.rsp"} {
+			if err := os.Remove(filepath.Join(dir, "link", name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
 		}
 	}
 	stops := maps.Clone(link.traps)
@@ -748,6 +768,7 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 		"traps.c":     portTrapsSource(prefix, stops),
 		"native.c":    portNativeSource(prefix, sections, natives, gameMain),
 		"objects.rsp": objectList.Bytes(),
+		"twins.rsp":   twinList.Bytes(),
 		"report.txt":  portLinkReport(filepath.Base(dir), link),
 	} {
 		if err := writeFileIfChanged(filepath.Join(dir, "link", name), data); err != nil {
@@ -1064,7 +1085,7 @@ func portLinkReport(target string, link *portLink) []byte {
 			fmt.Fprintf(&out, "  %s\n", name)
 		}
 	}
-	fmt.Fprintf(&out, "\ncompiler runtime: %d\n", len(link.runtime))
+	fmt.Fprintf(&out, "\ncompiler runtime and the port's own code: %d\n", len(link.runtime))
 	for _, name := range link.runtime {
 		fmt.Fprintf(&out, "  %s\n", name)
 	}

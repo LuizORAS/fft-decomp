@@ -867,6 +867,10 @@ extern MATRIX g_battle_map_light_rotation_matrix;
 extern s32 g_battle_map_untextured_fixed_ot_index;
 
 extern s32 g_battle_map_untextured_otz_mask;
+
+/* Counts the calls of battle_map_queue_*; nothing reads it. */
+extern s32 D_8012d878;
+
 extern s32 g_battle_map_command_0x96_duration;
 extern s16 g_battle_map_destruction_wait_state;
 extern u16 g_map_refresh_pending;

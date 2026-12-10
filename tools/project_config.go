@@ -120,6 +120,7 @@ type functionSpec struct {
 	Source       string   // empty: <source_dir>/<name>.c, or .s when Asm is set
 	SourceSymbol string   // empty: Name; C definition compiled separately for this entry
 	Asm          string   // why this function is standalone assembly
+	Twin         string   // with Asm: the C source beside it that the port compiles; "" until it has one
 	Rodata       []rodataSpec
 }
 
@@ -530,7 +531,25 @@ func (p project) loadProjectConfig() (*projectConfig, error) {
 			}
 		}
 	}
+	for _, m := range config.Modules {
+		for index := range m.Functions {
+			f := &m.Functions[index]
+			if f.Asm == "" || strings.HasPrefix(m.sourceOf(f), psyqLibraryDir) {
+				continue
+			}
+			twin := twinSource(m.sourceOf(f))
+			if _, err := os.Stat(filepath.Join(p.root, filepath.FromSlash(twin))); err == nil {
+				f.Twin = twin
+			}
+		}
+	}
 	return config, nil
+}
+
+// twinSource is the C twin's path of a routine in assembly: beside it, with
+// its name.
+func twinSource(source string) string {
+	return strings.TrimSuffix(source, ".s") + ".c"
 }
 
 // splitYAMLDocuments splits a stream at `---` lines, keeping each document's
@@ -1208,6 +1227,12 @@ func (p project) validateProjectConfig(config *projectConfig) error {
 			}
 			moduleSources[source] = f.Name
 			sources[source] = true
+			if f.Twin != "" {
+				sources[f.Twin] = true
+				if !quirksMarkFixed(quirks, portOption, []string{f.Name}) {
+					fail("%s has its C twin, %s, but its %s entry does not say \"Fixed under `%s`\"", where, f.Twin, mapQuirksFile, portOption)
+				}
+			}
 			for _, rodata := range f.Rodata {
 				if rodata.Size <= 0 || !m.contains(rodata.Addr, rodata.Size) {
 					fail("%s: rodata 0x%08x lies outside the module image", where, rodata.Addr)

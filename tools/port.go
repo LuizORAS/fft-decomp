@@ -6,9 +6,10 @@
 // on any other source that does not compile and on a listed one that does.
 // Then each function row whose C it compiles gets its own copy of its
 // source's object, with its names bound (port_link.go), the fault handler of
-// the PS1's memory is tested over the game's code (port_memory.go), and the
-// loader of the player's disc over a synthetic disc and the player's, when
-// it is there (port_loader.go).
+// the PS1's memory is tested over the game's code (port_memory.go), the C
+// twin of each routine in assembly against the routine (port_twins.go), and
+// the loader of the player's disc over a synthetic disc and the player's,
+// when it is there (port_loader.go).
 package main
 
 import (
@@ -127,17 +128,32 @@ func (config *projectConfig) portEdition(name string) *buildEdition {
 	return edition
 }
 
-// portSources are the C sources the port compiles, sorted: every function's
-// source in every module, once, except the routines in assembly and the
-// Psy-Q libraries.
+// portSourceOf is the C source the port compiles for a function: its own, or
+// its C twin when it is a routine in assembly; "" when the port compiles
+// none, for a Psy-Q library's and for a routine without its twin yet.
+func (m *moduleSpec) portSourceOf(f *functionSpec) string {
+	source := m.sourceOf(f)
+	switch {
+	case strings.HasPrefix(source, psyqLibraryDir):
+		return ""
+	case f.Asm != "":
+		return f.Twin
+	case filepath.Ext(source) != ".c":
+		return ""
+	}
+	return source
+}
+
+// portSources are the C sources the port compiles, sorted: the one of every
+// function in every module (portSourceOf), once.
 func (config *projectConfig) portSources() []string {
 	seen := map[string]bool{}
 	var sources []string
 	for _, m := range config.Modules {
 		for index := range m.Functions {
 			f := &m.Functions[index]
-			source := m.sourceOf(f)
-			if f.Asm != "" || filepath.Ext(source) != ".c" || strings.HasPrefix(source, psyqLibraryDir) || seen[source] {
+			source := m.portSourceOf(f)
+			if source == "" || seen[source] {
 				continue
 			}
 			seen[source] = true
@@ -226,7 +242,8 @@ func portTargetSelection(selection string) ([]string, error) {
 // still fail, then the copy of its object each compiled function row gets,
 // with its names bound (bindPort), the program that links them
 // (checkPortProgram), and the tests of the fault handler (testPortMemory),
-// of the loader (testPortLoader) and of the program (testPortProgram).
+// of the C twins (testPortTwins), of the loader (testPortLoader) and of the
+// program (testPortProgram).
 func (p project) buildPort(config *projectConfig, edition *buildEdition, targets []string) error {
 	for _, file := range []string{psyzCMakeFile, sdlCMakeFile} {
 		if _, err := os.Stat(filepath.Join(p.root, file)); err != nil {
@@ -278,6 +295,7 @@ func (p project) buildPort(config *projectConfig, edition *buildEdition, targets
 			"traps.c":     portTrapsSource("", nil),
 			"native.c":    []byte("/* Written by make build EDITION=port once the game is compiled. */\n"),
 			"objects.rsp": nil,
+			"twins.rsp":   nil,
 		} {
 			path := filepath.Join(dir, "link", name)
 			if _, err := os.Stat(path); err != nil {
@@ -322,6 +340,9 @@ func (p project) buildPort(config *projectConfig, edition *buildEdition, targets
 			return err
 		}
 		if err := p.testPortMemory(dir, target, jobs); err != nil {
+			return err
+		}
+		if err := p.testPortTwins(config, dir, target, link, jobs); err != nil {
 			return err
 		}
 		if err := p.testPortLoader(dir, target, jobs); err != nil {

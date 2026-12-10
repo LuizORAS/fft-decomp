@@ -1,5 +1,6 @@
 /* The port's program: maps the PS1's memory (memory.c), loads MAIN from the
- * player's disc into the PS1's RAM (loader.c) and calls the game's main.
+ * player's disc into the PS1's RAM (loader.c) and calls the game's main
+ * (reset.c).
  *
  *   fft_port [BIN]
  *
@@ -28,7 +29,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     fprintf(stderr, "port: the game's main starts\n");
-    port_game_main();
+    port_run_game();
     fprintf(stderr, "port: the game's main returned, which on the PS1 reaches a break\n");
     return 1;
 }

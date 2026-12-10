@@ -29,12 +29,14 @@ func TestPortReadAndWriteCanonically(t *testing.T) {
 }
 
 // portTestConfig has a BATTLE and a WORLD that share one source, a routine
-// in assembly, a Psy-Q library function, and the dc and port editions.
+// in assembly with its C twin and one without, a Psy-Q library function, and
+// the dc and port editions.
 func portTestConfig() *projectConfig {
 	battle := &moduleSpec{ID: "battle", SourceDir: "src/battle", Functions: []functionSpec{
 		{Name: "battle_a"},
 		{Name: "battle_shared", Source: "src/shared/s/shared.c", SourceSymbol: "shared"},
 		{Name: "battle_asm", Asm: "reads $sp"},
+		{Name: "battle_twin", Asm: "traps", Twin: "src/battle/battle_twin.c"},
 	}}
 	world := &moduleSpec{ID: "world", SourceDir: "src/world", Functions: []functionSpec{
 		{Name: "world_b"},
@@ -53,7 +55,7 @@ func portTestConfig() *projectConfig {
 func TestPortSourcesAndEditions(t *testing.T) {
 	config := portTestConfig()
 	got := strings.Join(config.portSources(), " ")
-	if want := "src/battle/battle_a.c src/shared/s/shared.c src/world/world_b.c"; got != want {
+	if want := "src/battle/battle_a.c src/battle/battle_twin.c src/shared/s/shared.c src/world/world_b.c"; got != want {
 		t.Fatalf("port sources: %s", got)
 	}
 	if !config.buildsPort() || config.portEdition("port") == nil {
@@ -95,6 +97,7 @@ func TestValidatePort(t *testing.T) {
 	}{
 		{"good", []portPending{{Source: "src/battle/battle_a.c", Why: "pins"}, {Source: "src/shared/s/shared.c", Why: "runs"}}, ""},
 		{"asm", []portPending{{Source: "src/battle/battle_asm.s", Why: "x"}}, "battle_asm.s is no source the port compiles"},
+		{"twin", []portPending{{Source: "src/battle/battle_twin.c", Why: "pins"}}, ""},
 		{"library", []portPending{{Source: "src/lib/psyq/libgpu/DrawOTag.c", Why: "x"}}, "DrawOTag.c is no source the port compiles"},
 		{"unknown", []portPending{{Source: "src/battle/none.c", Why: "x"}}, "none.c is no source the port compiles"},
 		{"twice", []portPending{{Source: "src/world/world_b.c", Why: "x"}, {Source: "src/world/world_b.c", Why: "y"}}, "world_b.c appears twice"},

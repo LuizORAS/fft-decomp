@@ -171,6 +171,16 @@ func TestPsyqBindingNeverTakesASystemFunctionByChance(t *testing.T) {
 	}
 }
 
+func TestPortPlatformNames(t *testing.T) {
+	psyz := map[string]bool{"Psyz_GteCommand": true, "VSync": true}
+	for name, want := range map[string]bool{"Psyz_GteCommand": true, "port_restart_game_loop": true,
+		"Psyz_GteMissing": false, "VSync": false, "g_port_value": false} {
+		if got := portPlatformName(name, psyz); got != want {
+			t.Fatalf("%s: %v, want %v", name, got, want)
+		}
+	}
+}
+
 // testArchive is a GNU archive whose symbol index names names, and one
 // member.
 func testArchive(names ...string) []byte {

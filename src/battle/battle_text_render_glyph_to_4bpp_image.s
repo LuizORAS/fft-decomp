@@ -3,11 +3,10 @@
  * stride: each nonzero pixel becomes its value plus palette_offset, and
  * only rows from text variable $27 up to $28
  * (g_battle_text_substitution_value_27 and _28: the first row and the row
- * limit) are drawn. WORLD's world_text_blit_font_glyph_to_4bpp is the same
- * routine. Assembly because it
- * adds with the trapping addi and branches with bgez $zero, which the
- * pinned compilers do not emit, and keeps its registers in the
- * scratchpad instead of a stack frame.
+ * limit) are drawn. WORLD's world_text_blit_font_glyph_to_4bpp differs only
+ * in the rows before the first. Assembly because it adds with the trapping
+ * addi and branches with bgez $zero, which the pinned compilers do not
+ * emit, and keeps its registers in the scratchpad instead of a stack frame.
  *
  * BATTLE.BIN 0x8014bd88..0x8014bed7 (file 0xe4d88..0xe4ed7).
  */
