@@ -157,7 +157,7 @@ jobs:
   # win32's programs on Windows, as make build EDITION=port runs linux32's:
   # the memory test, over every form and with a fault outside the game's code
   # and a jump into the PS1's RAM, which stop it with status 3; the test of
-  # the C twins of the routines in assembly; the loader test over its
+  # the port's C of the game's assembly; the loader test over its
   # synthetic disc; and the program over that disc, which must reach the
   # game's main and stop with status 4 where the port says.
   port-windows:

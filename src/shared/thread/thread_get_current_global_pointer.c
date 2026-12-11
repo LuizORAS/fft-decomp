@@ -2,7 +2,7 @@
 
 /* Return $gp, which thread_start stores in each new thread. */
 void* thread_get_current_global_pointer(void) {
-/* The port's code has no $gp. */
+/* The port's code has no $gp (QUIRKS.md). */
 #ifdef PORT
     return 0;
 #else

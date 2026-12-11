@@ -6,7 +6,7 @@
 #include "fft/effect.h"
 #include "fft/main.h"
 #include "fft/map.h"
-#include "psx/gte_inline.h"
+#include "psx/gte.h"
 #include "psx/libc.h"
 #include "psx/libgpu.h"
 #include "psx/libgte.h"

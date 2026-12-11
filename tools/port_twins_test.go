@@ -3,15 +3,14 @@ package main
 import "testing"
 
 func TestPortTwinCode(t *testing.T) {
-	battle := &moduleSpec{ID: "battle"}
-	twins := []portTwin{
-		{battle, &functionSpec{Name: "battle_first", Addr: 0x80067000, Size: 8}, "battle_first", "rows/battle/battle_first.o"},
-		{battle, &functionSpec{Name: "sound_queue", Addr: 0x80067010, Size: 4}, "battle.sound_queue", "rows/battle/sound_queue.o"},
+	routines := []portRoutine{
+		{"battle_first", 0x80067000, []byte{8, 0, 0xe0, 3, 0, 0, 0, 0}},
+		{"battle.sound_queue", 0x80067010, []byte{1, 2, 3, 4}},
 	}
-	got := string(portTwinCode("_", twins, [][]byte{{8, 0, 0xe0, 3, 0, 0, 0, 0}, {1, 2, 3, 4}}))
-	want := `/* Written by make build EDITION=port from the routines in assembly: each one's
- * words at its PS1 address and its C twin, which src/port/test/twin_test.c
- * compares. */
+	got := string(portTwinCode("_", routines))
+	want := `/* Written by make build EDITION=port: the words of each routine as the PS1
+ * runs it, at its address, and the port's C for it, which
+ * src/port/test/twin_test.c compares. */
 
 uint32_t twin_0(uint32_t, uint32_t, uint32_t, uint32_t) __asm__("_battle_first");
 static const uint32_t words_0[] = {
@@ -32,5 +31,18 @@ static routine_t routines[2] = {
 `
 	if got != want {
 		t.Fatalf("twin_code.h:\n%s", got)
+	}
+}
+
+func TestPortReplacesAssembly(t *testing.T) {
+	for source, want := range map[string]bool{
+		"#ifdef PORT\n    return 0;\n#else\n    __asm__(\"nop\");\n#endif\n": true,
+		"#ifdef PORT\n    return 0;\n#endif\n":                              false,
+		"    __asm__(\"nop\");\n":                                         false,
+		"#ifdef FIX_BUGS\n    __asm__(\"nop\");\n#endif\n":               false,
+	} {
+		if got := portReplacesAssembly([]byte(source)); got != want {
+			t.Errorf("portReplacesAssembly(%q) = %v", source, got)
+		}
 	}
 }

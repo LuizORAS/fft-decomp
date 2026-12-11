@@ -1,13 +1,14 @@
-/* The test of the C twins of the routines in assembly, which only the port
- * compiles. Each routine's words (twin_code.h, which make build EDITION=port
- * writes from the .s sources) run through a small interpreter of the R3000,
- * then its twin runs as the port compiles it, over the same RAM, GTE and
- * arguments, drawn at random. The RAM, the GTE's data registers and the
- * result must agree, and every instruction of a routine must have run. The
- * interpreter also stops on what the PS1 would not do as written: a register
- * read in the delay slot of its load, an unaligned access, an add that
- * traps, a callee-saved register not restored. The GTE is PSY-Z's on both
- * sides.
+/* The test of the port's C of what the PS1 runs in assembly: the C twins of
+ * the routines, the C under PORT of the C functions that hold assembly, and
+ * the GTE operations (gte_operations.c). The words of each (twin_code.h,
+ * which make build EDITION=port writes from the PS1's build) run through a
+ * small interpreter of the R3000, then the port's code runs, over the same
+ * RAM, GTE and arguments, drawn at random. The RAM, the GTE's registers and
+ * the result must agree, and every instruction of a routine must have run.
+ * The interpreter also stops on what the PS1 would not do as written: a
+ * register read in the delay slot of its load, an unaligned access, an add
+ * that traps, a callee-saved register not restored. The GTE is PSY-Z's on
+ * both sides.
  *
  * The thread switches run as the game's threads do (threads.c): at each one
  * the routine's words say which thread goes on, and that one must, with its
@@ -26,7 +27,7 @@
 #include "memory.h"
 #include "program.h"
 
-/* One routine: its twin, its address, its words and how many times each
+/* One routine: the port's C for it, its address, its words and how many times each
  * ran. */
 typedef struct routine {
     const char* name;
@@ -44,6 +45,7 @@ enum { ROUTINES = sizeof routines / sizeof *routines };
 /* PSY-Z's GTE. */
 unsigned Psyz_GteDataRead(unsigned reg);
 void Psyz_GteDataWrite(unsigned reg, unsigned value);
+unsigned Psyz_GteCtrlRead(unsigned reg);
 void Psyz_GteCtrlWrite(unsigned reg, unsigned value);
 void Psyz_GteCommand(unsigned command);
 
@@ -178,7 +180,7 @@ static uint32_t interpret(routine_t* routine, uint32_t a0, uint32_t a1, uint32_t
             reads_rt = 1;
         } else if (op == 18) {
             reads_rs = 0;
-            reads_rt = !(word & 0x2000000) && rs == 4;
+            reads_rt = !(word & 0x2000000) && (rs == 4 || rs == 6);
         }
         if (previous != 0 && ((reads_rs && rs == previous) || (reads_rt && rt == previous))) {
             stops("a register read in its load's delay slot", pc);
@@ -312,8 +314,13 @@ static uint32_t interpret(routine_t* routine, uint32_t a0, uint32_t a1, uint32_t
             } else if (rs == 0) { /* mfc2 */
                 reg[rt] = Psyz_GteDataRead(rd);
                 loaded = rt;
+            } else if (rs == 2) { /* cfc2 */
+                reg[rt] = Psyz_GteCtrlRead(rd);
+                loaded = rt;
             } else if (rs == 4) { /* mtc2 */
                 Psyz_GteDataWrite(rd, reg[rt]);
+            } else if (rs == 6) { /* ctc2 */
+                Psyz_GteCtrlWrite(rd, reg[rt]);
             } else {
                 stops("an instruction the interpreter lacks", pc);
             }
@@ -350,6 +357,9 @@ static uint32_t interpret(routine_t* routine, uint32_t a0, uint32_t a1, uint32_t
         case 50: /* lwc2 */
             Psyz_GteDataWrite(rt, *(uint32_t*)at(reg[rs] + immediate, 4, pc));
             break;
+        case 58: /* swc2 */
+            *(uint32_t*)at(reg[rs] + immediate, 4, pc) = Psyz_GteDataRead(rt);
+            break;
         default:
             stops("an instruction the interpreter lacks", pc);
         }
@@ -380,14 +390,18 @@ static routine_t* find(const char* name) {
     exit(1);
 }
 
-/* The GTE's data registers a program can set and read back: all but SXYP,
- * which pushes, and the conversions from 28 up. */
-enum { GTE_REGISTERS = 28, GTE_SXYP = 15 };
+/* The GTE's registers: the data registers a program can set and read back,
+ * all but SXYP, which pushes, and the conversions from 28 up, then the
+ * control registers. */
+enum { GTE_REGISTERS = 28, GTE_SXYP = 15, GTE_CONTROL = 32, GTE_ALL = GTE_REGISTERS + GTE_CONTROL };
 
 static void read_gte(uint32_t* values) {
     int i;
     for (i = 0; i < GTE_REGISTERS; i++) {
         values[i] = i == GTE_SXYP ? 0 : Psyz_GteDataRead(i);
+    }
+    for (i = 0; i < GTE_CONTROL; i++) {
+        values[GTE_REGISTERS + i] = Psyz_GteCtrlRead(i);
     }
 }
 
@@ -398,25 +412,31 @@ static void write_gte(const uint32_t* values) {
             Psyz_GteDataWrite(i, values[i]);
         }
     }
+    for (i = 0; i < GTE_CONTROL; i++) {
+        Psyz_GteCtrlWrite(i, values[GTE_REGISTERS + i]);
+    }
 }
 
-/* Runs the routine name and its twin with the same arguments over the same
- * RAM and GTE, and leaves the RAM as it was. */
-static void compare(const char* name, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
+/* Runs the routine name and the port's with the same arguments over the same
+ * RAM and GTE, and leaves the RAM as it was. Their results must agree too
+ * when result is set. */
+static void compare_all(const char* name, int result, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
     routine_t* routine = find(name);
-    uint32_t gte_before[GTE_REGISTERS], gte_original[GTE_REGISTERS], gte_twin[GTE_REGISTERS];
+    uint32_t gte_before[GTE_ALL], gte_original[GTE_ALL], gte_twin[GTE_ALL], returned;
 
     runs++;
     memcpy(before, RAM, RAM_BYTES);
     read_gte(gte_before);
-    interpret(routine, a0, a1, a2, a3);
+    returned = interpret(routine, a0, a1, a2, a3);
     memset((void*)(uintptr_t)(STACK - STACK_BYTES), 0, STACK_BYTES);
     memcpy(original, RAM, RAM_BYTES);
     read_gte(gte_original);
 
     memcpy(RAM, before, RAM_BYTES);
     write_gte(gte_before);
-    routine->twin(a0, a1, a2, a3);
+    if (routine->twin(a0, a1, a2, a3) != returned && result) {
+        differs(name, "its result");
+    }
     memset((void*)(uintptr_t)(STACK - STACK_BYTES), 0, STACK_BYTES);
     read_gte(gte_twin);
     if (memcmp(original, RAM, RAM_BYTES) != 0) {
@@ -426,6 +446,16 @@ static void compare(const char* name, uint32_t a0, uint32_t a1, uint32_t a2, uin
         differs(name, "the GTE");
     }
     memcpy(RAM, before, RAM_BYTES);
+}
+
+/* A routine that returns nothing. */
+static void compare(const char* name, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
+    compare_all(name, 0, a0, a1, a2, a3);
+}
+
+/* One that returns a result. */
+static void compare_result(const char* name, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
+    compare_all(name, 1, a0, a1, a2, a3);
 }
 
 /* ---- the 64-bit math ---- */
@@ -700,6 +730,34 @@ static void test_map(int count) {
         compare_map("battle_map_queue_textured_quads", angle, 52, polygons);
         compare_map("battle_map_queue_untextured_triangles", angle, 20, polygons);
         compare_map("battle_map_queue_untextured_quads", angle, 24, polygons);
+    }
+}
+
+/* ---- the GTE operations ---- */
+
+enum { GTE_SCREEN = 24, GTE_SCREEN_LAST = 28 };
+
+/* Whether routine is one of gte_operations.c's. */
+static int is_gte_operation(const routine_t* routine) {
+    return strncmp(routine->name, "test_gte_", 9) == 0;
+}
+
+/* Each runs over registers of its own, with its operands at any of the words
+ * of a small part of the arena, which may lie over each other. */
+static void test_gte_operations(int count) {
+    int i, j;
+    while (count-- > 0) {
+        fill(ARENA, 0x200);
+        for (i = 0; i < ROUTINES; i++) {
+            if (!is_gte_operation(&routines[i])) {
+                continue;
+            }
+            set_map_gte(0);
+            for (j = GTE_SCREEN; j <= GTE_SCREEN_LAST; j++) {
+                Psyz_GteCtrlWrite(j, below(2) ? any() : below(0x400));
+            }
+            compare(routines[i].name, ARENA + 4 * below(64), ARENA + 4 * below(64), ARENA + 4 * below(64), any());
+        }
     }
 }
 
@@ -1035,6 +1093,60 @@ static void test_thread_fault(void) {
     }
 }
 
+/* ---- the C functions that hold assembly ---- */
+
+/* What reads a slot of the threads, wherever g_threads points, from the slot
+ * before the first to the one past the last. */
+static void test_thread_reads(int count) {
+    static const char* const getters[] = {
+        "battle_thread_get_current_parameter_1",
+        "battle_thread_get_current_parameter_2",
+        "battle_thread_get_current_parameter_3",
+        "battle_thread_is_previous_running",
+        "world_thread_get_current_parameter_1",
+        "world_thread_get_current_parameter_2",
+        "world_thread_get_current_parameter_3",
+        "world_thread_is_previous_running",
+    };
+    while (count-- > 0) {
+        int i;
+        fill(ARENA, (SLOTS_MAX + 3) * SLOT_BYTES);
+        for (i = 0; i < 2; i++) {
+            *schedulers[i].threads = ARENA + SLOT_BYTES + 4 * below(SLOT_BYTES / 4);
+            *schedulers[i].current = below(SLOTS_MAX + 1);
+        }
+        for (i = 0; i < (int)(sizeof getters / sizeof *getters); i++) {
+            compare_result(getters[i], any(), any(), any(), any());
+        }
+        compare_result("battle_thread_is_running_asm", below(SLOTS_MAX + 1), any(), any(), any());
+        compare_result("world_thread_is_running_asm", below(SLOTS_MAX + 1), any(), any(), any());
+    }
+}
+
+static void test_copies(int count) {
+    while (count-- > 0) {
+        uint32_t to = ARENA + below(256), from = ARENA + below(256), bytes = 1 + (below(4) ? below(300) : 0);
+        fill(ARENA, 1024);
+        compare("battle.mem_copy_bytes_nonempty", to, from, bytes, any());
+        compare("world.mem_copy_bytes_nonempty", to, from, bytes, any());
+    }
+}
+
+/* Text whose bytes are often a delimiter or differ from one by a bit. */
+static void test_texts(int count) {
+    while (count-- > 0) {
+        uint32_t text = ARENA + below(4), entry = below(3) ? below(30) : below(3), i;
+        fill(ARENA, 1024);
+        for (i = 0; i < 1024; i++) {
+            if (below(4) == 0) {
+                RAM[ARENA - RAM_ADDR + i] = below(3) ? 0xfe + below(2) : 0xfe ^ 1 << below(8);
+            }
+        }
+        compare_result("battle.text_skip_to_entry", text, entry, any(), any());
+        compare_result("world.text_skip_to_entry", text, entry, any(), any());
+    }
+}
+
 /* ---- the reset ---- */
 
 static int loops;
@@ -1101,14 +1213,16 @@ static void test_reset(void) {
 /* ---- what the tests cover ---- */
 
 /* The routines whose twin does something else than their words, or nothing
- * to compare: those of the stack, and the empty ones. */
+ * to compare: those of the stack and of $gp, and the empty ones. */
 static const char* const not_compared[] = {
+    "battle.thread_get_current_global_pointer",
     "main_overlay_battle_entry_stub",
     "main_restore_game_loop_stack_pointer",
     "main_system_frame_hook",
     "main_system_store_stack_pointer",
     "wldcore_system_restore_previous_stack",
     "wldcore_system_switch_to_stack",
+    "world.thread_get_current_global_pointer",
 };
 
 /* Each of these has a jump behind a jump, which nothing reaches. */
@@ -1154,7 +1268,7 @@ static int check_coverage(void) {
 }
 
 int main(int argc, char** argv) {
-    int scale = argc > 1 ? atoi(argv[1]) : 1, compared;
+    int scale = argc > 1 ? atoi(argv[1]) : 1, compared, operations = 0, i;
 
     if (argc > 2) {
         seed = strtoul(argv[2], NULL, 0);
@@ -1171,6 +1285,10 @@ int main(int argc, char** argv) {
     test_font_glyphs(400 * scale);
     test_blits(400 * scale);
     test_map(1000 * scale);
+    test_gte_operations(100 * scale);
+    test_thread_reads(100 * scale);
+    test_copies(200 * scale);
+    test_texts(200 * scale);
     test_threads(&schedulers[0], 1000 * scale);
     test_threads(&schedulers[1], 1000 * scale);
     test_thread_fault();
@@ -1179,12 +1297,16 @@ int main(int argc, char** argv) {
         differs("thread_yield", "code that returns: it did not start again");
     }
     compared = check_coverage();
+    for (i = 0; i < ROUTINES; i++) {
+        operations += is_gte_operation(&routines[i]);
+    }
     if (differences != 0) {
         printf("twin test: %d differences\n", differences);
         return 1;
     }
-    printf("twin test: passed: %d routines in assembly and their C twins agree over %u runs (%u map polygons, %u of "
-           "them drawn; %u thread switches), and the reset goes back to the game loop\n",
-        compared, runs, map_polygons, map_linked, thread_switches);
+    printf("twin test: passed: the PS1's code and the port's C agree on %d routines, %d of them GTE operations, over "
+           "%u runs (%u map polygons, %u of them drawn; %u thread switches), and the reset goes back to the game "
+           "loop\n",
+        compared, operations, runs, map_polygons, map_linked, thread_switches);
     return 0;
 }

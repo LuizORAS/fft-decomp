@@ -1,33 +1,4 @@
 # The C sources the native port cannot compile yet, each with the reason: they
 # need their port code under PORT. make build EDITION=port fails on any other
 # source that does not compile and on a listed one that does.
-pending:
-  - {source: src/battle/battle_effect_alloc_primitive.c, why: "pins variables to MIPS registers (register ... __asm__)"}
-  - {source: src/battle/battle_effect_code_script_25_update_all_particles.c, why: "runs GTE instructions through the gte_* macros of include/psx"}
-  - {source: src/battle/battle_effect_draw_projectile_model.c, why: "runs GTE instructions through the gte_* macros of include/psx"}
-  - {source: src/battle/battle_effect_submit_sprite_to_ordering_table.c, why: "runs GTE instructions through the gte_* macros of include/psx"}
-  - {source: src/battle/battle_formula_select_magic_gun_ability.c, why: "redeclares a global volatile, which GCC refuses after the header's plain declaration"}
-  - {source: src/battle/battle_gfx_construct_polygon_data_for_units.c, why: "runs GTE instructions through the gte_* macros of include/psx"}
-  - {source: src/battle/battle_thread_get_current_parameter_1.c, why: "pins variables to MIPS registers and runs MIPS instructions"}
-  - {source: src/battle/battle_thread_get_current_parameter_2.c, why: "pins variables to MIPS registers and runs MIPS instructions"}
-  - {source: src/battle/battle_thread_get_current_parameter_3.c, why: "pins variables to MIPS registers and runs MIPS instructions"}
-  - {source: src/battle/battle_thread_is_previous_running.c, why: "pins variables to MIPS registers and runs MIPS instructions"}
-  - {source: src/battle/battle_thread_is_running_asm.c, why: "pins variables to MIPS registers and runs MIPS instructions"}
-  - {source: src/battle/battle_unit_select_and_open_entd.c, why: "redeclares a global volatile, which GCC refuses after the header's plain declaration"}
-  - {source: src/effect/effect_update_particle_ribbon_long.c, why: "runs GTE instructions through the gte_* macros of include/psx"}
-  - {source: src/effect/effect_update_particle_ribbon_short.c, why: "runs GTE instructions through the gte_* macros of include/psx"}
-  - {source: src/effect/effect_update_particle_trails.c, why: "runs GTE instructions through the gte_* macros of include/psx"}
-  - {source: src/effect/effect_update_ring_stack_mesh.c, why: "runs GTE instructions through the gte_* macros of include/psx"}
-  - {source: src/effect/effect_update_single_ring_mesh.c, why: "runs GTE instructions through the gte_* macros of include/psx"}
-  - {source: src/effect/effect_update_tentacle_mesh.c, why: "runs GTE instructions through the gte_* macros of include/psx"}
-  - {source: src/effect/effect_update_tube_mesh.c, why: "runs GTE instructions through the gte_* macros of include/psx"}
-  - {source: src/lib/suzuki/suzuki_sound_wait_for_spu_transfer.c, why: "redeclares a global volatile, which GCC refuses after the header's plain declaration"}
-  - {source: src/main/main_unit_generate_base_raw_stats.c, why: "pins variables to MIPS registers (register ... __asm__)"}
-  - {source: src/shared/memory/mem_copy_bytes_nonempty.c, why: "pins variables to MIPS registers and runs MIPS instructions"}
-  - {source: src/shared/text/text_skip_to_entry.c, why: "runs MIPS instructions"}
-  - {source: src/world/world_menu_draw_animated_cursor.c, why: "pins variables to MIPS registers (register ... __asm__)"}
-  - {source: src/world/world_thread_get_current_parameter_1.c, why: "pins variables to MIPS registers and runs MIPS instructions"}
-  - {source: src/world/world_thread_get_current_parameter_2.c, why: "pins variables to MIPS registers and runs MIPS instructions"}
-  - {source: src/world/world_thread_get_current_parameter_3.c, why: "pins variables to MIPS registers and runs MIPS instructions"}
-  - {source: src/world/world_thread_is_previous_running.c, why: "pins variables to MIPS registers and runs MIPS instructions"}
-  - {source: src/world/world_thread_is_running_asm.c, why: "pins variables to MIPS registers and runs MIPS instructions"}
+pending: []

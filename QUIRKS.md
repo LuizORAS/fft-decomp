@@ -1733,3 +1733,34 @@ compiles.
   Fixed under `PORT`: a plain call, since a thread's stack there is large
   enough.
 
+The routines below are C functions that hold the original's instructions, or
+some of them, as `__asm__` statements.
+
+- `battle_thread_get_current_parameter_1`,
+  `battle_thread_get_current_parameter_2`,
+  `battle_thread_get_current_parameter_3`, `battle_thread_is_previous_running`,
+  `battle_thread_is_running_asm` and WORLD's twins
+  (`world_thread_get_current_parameter_1`,
+  `world_thread_get_current_parameter_2`,
+  `world_thread_get_current_parameter_3`, `world_thread_is_previous_running`,
+  `world_thread_is_running_asm`): load `g_threads` through `$at` and fixed
+  `$t0` and `$t1`.
+  Fixed under `PORT`: the same reads in C.
+- `mem_copy_bytes_nonempty` (BATTLE and WORLD): copies bytes with trapping
+  `addi` and an unfilled branch delay slot.
+  Fixed under `PORT`: the same loop in C.
+- `text_skip_to_entry` (BATTLE and WORLD): scans text with trapping `addi` and
+  `add`, `$t0`–`$t2` and unfilled branch delay slots.
+  Fixed under `PORT`: the same scan in C.
+- `thread_get_current_global_pointer` (BATTLE and WORLD): returns `$gp`, which
+  a new thread's slot keeps.
+  Fixed under `PORT`: it returns 0, since the port's code has no `$gp`.
+- The GTE operations (`gte_…`) of `psx/gte_inline.h` and
+  `psx/gte_inline_split.h`, which
+  `battle_effect_code_script_25_update_all_particles`,
+  `battle_effect_draw_projectile_model`,
+  `battle_effect_submit_sprite_to_ordering_table`,
+  `battle_gfx_construct_polygon_data_for_units` and seven of EFFECT's
+  `effect_update_` functions run inline.
+  Fixed under `PORT`: the same operations on PSY-Z's GTE
+  (`psx/gte_port.h`).

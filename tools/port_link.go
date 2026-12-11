@@ -389,7 +389,7 @@ type portLink struct {
 	waiting   map[string][]string
 	psyq      map[string][]string // the Psy-Q functions bound each way
 	runtime   []string
-	twins     []portTwin      // the copies of the routines in assembly's C twins
+	twins     []portTwin      // the copies the twin test compares with the PS1's assembly
 	prefix    string          // what the target puts before a C name
 	functions []string        // the copies' functions, by their names in the port
 	game      map[string]bool // every name the copies define
@@ -506,9 +506,8 @@ func readArchiveSymbols(path, prefix string) (map[string]bool, error) {
 // that row and its code in the game's section, and writes dir/link: the
 // globals at their PS1 addresses (globals.ld), the traps and the stops
 // (traps.c), each row's function and the marks around the game's code
-// (native.c), the copies the program links (objects.rsp), those of the C
-// twins alone for their test (twins.rsp) and what still has no body
-// (report.txt). It fails on a name that nothing binds, on a call
+// (native.c), the copies the program links (objects.rsp), those the twin
+// test compares (twins.rsp) and what still has no body (report.txt). It fails on a name that nothing binds, on a call
 // bound to a global, on a name two copies define and on one of the game's
 // that PSY-Z or SDL3 defines.
 func (p project) bindPort(config *projectConfig, dir string, pending map[string]bool, jobs int) (*portLink, error) {
@@ -539,8 +538,17 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 		}
 	}
 	needed := map[string]string{}
+	replaces := map[string]bool{} // the sources whose C replaces assembly in the port
 	for _, row := range rows {
+		if _, ok := needed[row.source]; ok {
+			continue
+		}
 		needed[row.source] = objects[row.source]
+		source, err := os.ReadFile(filepath.Join(p.root, row.source))
+		if err != nil {
+			return nil, err
+		}
+		replaces[row.source] = portReplacesAssembly(source)
 	}
 	read, err := readPortObjects(needed, jobs)
 	if err != nil {
@@ -625,7 +633,7 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 			link.qualified++
 		}
 		link.functions = append(link.functions, native)
-		if row.f.Twin != "" {
+		if row.f.Twin != "" || replaces[row.source] {
 			link.twins = append(link.twins, portTwin{row.module, row.f, native, filepath.Join(dir, "rows", row.module.ID, row.f.Name+".o")})
 		}
 		by := row.module.ID + " " + row.f.Name

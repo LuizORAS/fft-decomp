@@ -6,10 +6,10 @@
 // on any other source that does not compile and on a listed one that does.
 // Then each function row whose C it compiles gets its own copy of its
 // source's object, with its names bound (port_link.go), the fault handler of
-// the PS1's memory is tested over the game's code (port_memory.go), the C
-// twin of each routine in assembly against the routine (port_twins.go), and
-// the loader of the player's disc over a synthetic disc and the player's,
-// when it is there (port_loader.go).
+// the PS1's memory is tested over the game's code (port_memory.go), the
+// port's C of what the game has in assembly against the PS1's words
+// (port_twins.go), and the loader of the player's disc over a synthetic disc
+// and the player's, when it is there (port_loader.go).
 package main
 
 import (
@@ -242,8 +242,8 @@ func portTargetSelection(selection string) ([]string, error) {
 // still fail, then the copy of its object each compiled function row gets,
 // with its names bound (bindPort), the program that links them
 // (checkPortProgram), and the tests of the fault handler (testPortMemory),
-// of the C twins (testPortTwins), of the loader (testPortLoader) and of the
-// program (testPortProgram).
+// of the port's C of the game's assembly (testPortTwins), of the loader
+// (testPortLoader) and of the program (testPortProgram).
 func (p project) buildPort(config *projectConfig, edition *buildEdition, targets []string) error {
 	for _, file := range []string{psyzCMakeFile, sdlCMakeFile} {
 		if _, err := os.Stat(filepath.Join(p.root, file)); err != nil {

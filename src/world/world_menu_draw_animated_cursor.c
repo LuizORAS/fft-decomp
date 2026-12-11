@@ -10,8 +10,6 @@
  */
 void world_menu_draw_animated_cursor(point16_t* position, u16* state, s32 mode) {
     RECT rect;
-    /* Pin required: unpinned, the roles held in $s2/$s3/$s4 rotate. */
-    register s32 active __asm__("$20");
     u32 state_mode;
     s32 alternate;
     s32 frame;
@@ -21,21 +19,17 @@ void world_menu_draw_animated_cursor(point16_t* position, u16* state, s32 mode) 
     u16 front_clut;
     u16 back_clut;
 
-    active = mode;
     state_mode = *state >> 15;
     alternate = state_mode;
-    if (active == 0) {
+    if (mode == 0) {
         state_mode = alternate;
         if (state_mode != 0) {
             *state = 0;
-            /* Hides that active is 0 here, so alternate = 0 stays `move s2,zero`
-             * instead of reusing $s4. */
-            __asm__("" : "=r"(active) : "0"(active));
             alternate = 0;
         }
     }
     state_mode = alternate;
-    if (state_mode == 0 && (active & 1)) {
+    if (state_mode == 0 && (mode & 1)) {
         *state = 0x8000;
         alternate = 1;
     }
@@ -58,7 +52,10 @@ void world_menu_draw_animated_cursor(point16_t* position, u16* state, s32 mode) 
         for (index = 0; g_world_menu_cursor_bob_thresholds[index] < frame; index += 2) { }
         bob = g_world_menu_cursor_bob_thresholds[index + 1];
     }
-    x_offset = bob;
+    /* The run-once loop weights x_offset over mode in register allocation. */
+    do {
+        x_offset = bob;
+    } while (0);
     frame += world_gfx_get_vsync_mode_or_one();
     state_mode = alternate;
     if (state_mode != 0) {
@@ -70,7 +67,7 @@ void world_menu_draw_animated_cursor(point16_t* position, u16* state, s32 mode) 
     } else {
         *state = 0;
     }
-    if (active != 0) {
+    if (mode != 0) {
         front_clut = g_world_menu_clut_front_alt;
         back_clut = g_world_menu_clut_back_alt;
     } else {
