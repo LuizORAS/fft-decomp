@@ -26,6 +26,7 @@
 #include "fft/port.h"
 #include "memory.h"
 #include "program.h"
+#include "threads.h"
 
 /* One routine: the port's C for it, its address, its words and how many times each
  * ran. */
@@ -1267,19 +1268,12 @@ static int check_coverage(void) {
     return ran;
 }
 
-int main(int argc, char** argv) {
-    int scale = argc > 1 ? atoi(argv[1]) : 1, compared, operations = 0, i;
+static int scale;
 
-    if (argc > 2) {
-        seed = strtoul(argv[2], NULL, 0);
-    }
-    if (scale < 1 || seed == 0) {
-        fprintf(stderr, "usage: %s [SCALE [SEED]]\n", argv[0]);
-        return 2;
-    }
-    if (!port_memory_init()) {
-        return 2;
-    }
+/* The tests, on the game's main thread, as the game's code runs. */
+static int run_tests(void) {
+    int compared, operations = 0, i;
+
     test_math(5000 * scale);
     test_clears(200 * scale);
     test_font_glyphs(400 * scale);
@@ -1309,4 +1303,19 @@ int main(int argc, char** argv) {
            "loop\n",
         compared, operations, runs, map_polygons, map_linked, thread_switches);
     return 0;
+}
+
+int main(int argc, char** argv) {
+    scale = argc > 1 ? atoi(argv[1]) : 1;
+    if (argc > 2) {
+        seed = strtoul(argv[2], NULL, 0);
+    }
+    if (scale < 1 || seed == 0) {
+        fprintf(stderr, "usage: %s [SCALE [SEED]]\n", argv[0]);
+        return 2;
+    }
+    if (!port_memory_init()) {
+        return 2;
+    }
+    return port_thread_run_main(run_tests);
 }

@@ -37,9 +37,9 @@ static routine_t routines[2] = {
 func TestPortReplacesAssembly(t *testing.T) {
 	for source, want := range map[string]bool{
 		"#ifdef PORT\n    return 0;\n#else\n    __asm__(\"nop\");\n#endif\n": true,
-		"#ifdef PORT\n    return 0;\n#endif\n":                              false,
-		"    __asm__(\"nop\");\n":                                         false,
-		"#ifdef FIX_BUGS\n    __asm__(\"nop\");\n#endif\n":               false,
+		"#ifdef PORT\n    return 0;\n#endif\n":                               false,
+		"    __asm__(\"nop\");\n":                                            false,
+		"#ifdef FIX_BUGS\n    __asm__(\"nop\");\n#endif\n":                   false,
 	} {
 		if got := portReplacesAssembly([]byte(source)); got != want {
 			t.Errorf("portReplacesAssembly(%q) = %v", source, got)

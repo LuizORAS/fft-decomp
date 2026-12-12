@@ -15,7 +15,12 @@
  * vm.mmap_min_addr), so there every access faults. The
  * mirrors past the RAM are reserved, and on Linux the low 8 MiB from 64 KiB
  * on as well; Windows keeps its own memory there (the program itself at
- * 0x00400000), so there a mirror past 64 KiB may read the host's memory. */
+ * 0x00400000), so there a mirror past 64 KiB may read the host's memory.
+ *
+ * The 8 MiB after the mirrors hold the stacks of the game's code, which
+ * threads.c maps there; what lies between them faults, and the handler
+ * reports a stack that overflows. On Linux it runs on a stack of its own for
+ * that. */
 #ifndef _WIN32
 #    define _GNU_SOURCE
 #endif
@@ -129,6 +134,15 @@ static int in_game_code(uint32_t eip) {
 
 static int in_ps1_ram(uint32_t eip) {
     return eip - RAM_ADDR < 0x00800000u;
+}
+
+/* An access to the stacks' addresses that faults: past the end of the stack
+ * a thread of the game's code runs on, where threads.c leaves a page no
+ * stack holds. */
+#define STACK_PASSED "an access past the end of a stack of the game's code"
+
+static int in_stacks(uint32_t addr) {
+    return addr - STACKS_ADDR < STACKS_END - STACKS_ADDR;
 }
 
 /* The RAM address a mirror of the RAM stands for, or 0. */
@@ -364,6 +378,19 @@ static int handle(fault_cpu_t* cpu, uint32_t addr) {
 }
 
 #ifdef _WIN32
+/* Where a stack of the game's code was passed, and the stack this handler
+ * reports it on: the system leaves it less than a page of the one passed. */
+static uint32_t passed_where, passed_addr;
+static char handler_stack[0x10000];
+
+static void __attribute__((noreturn, noinline)) report_stack_passed(void) {
+    NT_TIB* tib = (NT_TIB*)NtCurrentTeb();
+    tib->StackBase = handler_stack + sizeof handler_stack;
+    tib->StackLimit = handler_stack;
+    *(void**)((char*)tib + 0xE0C) = handler_stack; /* the lowest address of the stack's reservation */
+    stop(STACK_PASSED, passed_where, passed_addr);
+}
+
 /* A vectored handler, called for every exception before the frame handlers:
  * one outside the game's code goes on to the next. */
 static LONG CALLBACK fault(EXCEPTION_POINTERS* info) {
@@ -371,6 +398,18 @@ static LONG CALLBACK fault(EXCEPTION_POINTERS* info) {
     EXCEPTION_RECORD* e = info->ExceptionRecord;
     fault_cpu_t cpu;
     uint32_t addr;
+    /* The system raises a stack overflow at a stack's guard page
+     * (threads.c), and leaves this handler what remains of that page. */
+    if ((e->ExceptionCode == EXCEPTION_STACK_OVERFLOW && in_stacks(c->Esp))
+        || ((e->ExceptionCode == EXCEPTION_ACCESS_VIOLATION || e->ExceptionCode == EXCEPTION_GUARD_PAGE)
+            && e->NumberParameters >= 2 && in_stacks((uint32_t)e->ExceptionInformation[1]))) {
+        passed_where = c->Eip;
+        passed_addr = e->NumberParameters >= 2 ? (uint32_t)e->ExceptionInformation[1] : c->Esp;
+        __asm__ volatile("movl %0, %%esp\n\tcall *%1"
+            :
+            : "r"(handler_stack + sizeof handler_stack - 16), "r"(report_stack_passed)
+            : "memory");
+    }
     if (e->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && in_ps1_ram(c->Eip)) {
         stop(RAM_JUMP, c->Eip, e->NumberParameters >= 2 ? (uint32_t)e->ExceptionInformation[1] : 0);
     }
@@ -423,6 +462,9 @@ static void fault(int sig, siginfo_t* info, void* context) {
         cpu.reg[i] = (uint32_t)g[map[i]];
     }
     cpu.eip = (uint32_t)g[REG_EIP];
+    if (in_stacks(addr)) {
+        stop(STACK_PASSED, cpu.eip, addr);
+    }
     if (in_ps1_ram(cpu.eip)) {
         stop(RAM_JUMP, cpu.eip, addr);
     }
@@ -483,15 +525,26 @@ int port_memory_init(void) {
             report("a RAM mirror cannot be reserved", mirrors[i].addr, mirrors[i].end);
         }
     }
+    if (!map(STACKS_ADDR, STACKS_END - STACKS_ADDR, 0)) {
+        report("the stacks of the game's code cannot be reserved", STACKS_ADDR, STACKS_END);
+        return 0;
+    }
 #ifdef _WIN32
     AddVectoredExceptionHandler(1, fault);
     SetUnhandledExceptionFilter(last_chance);
 #else
     {
+        /* The handler's own stack, where it reports a stack that overflows. */
+        static char handler_stack[0x10000];
+        stack_t own;
         struct sigaction action;
+        own.ss_sp = handler_stack;
+        own.ss_size = sizeof handler_stack;
+        own.ss_flags = 0;
+        sigaltstack(&own, NULL);
         memset(&action, 0, sizeof action);
         action.sa_sigaction = fault;
-        action.sa_flags = SA_SIGINFO;
+        action.sa_flags = SA_SIGINFO | SA_ONSTACK;
         sigaction(SIGSEGV, &action, NULL);
     }
 #endif

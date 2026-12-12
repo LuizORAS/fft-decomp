@@ -4,9 +4,10 @@
  * 0x80000000 and once through a mirror, which the handler does again. The
  * registers, the flags and the RAM must agree. Then a call and a jmp through
  * a pointer in a mirror, the string instructions and the mirrors past the
- * RAM. With the argument "outside", a fault outside the game's code, and with
- * "ram", a call into the PS1's RAM, each of which stops the program with
- * status 3. */
+ * RAM. With the argument "outside", a fault outside the game's code, with
+ * "ram", a call into the PS1's RAM, and with "stack", a thread of the game's
+ * code that passes the end of its stack (threads.c), each of which stops the
+ * program with status 3. */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -18,7 +19,9 @@
 #    define SYMBOL(name) #name
 #endif
 
+#include "fft/port.h"
 #include "memory.h"
+#include "threads.h"
 
 /* One form: an instruction whose memory operand has a register (base -1 for
  * an index alone). */
@@ -252,6 +255,24 @@ static int test_others(void) {
     return failed;
 }
 
+/* Goes deeper until it passes the end of its stack, which never stops it. */
+static volatile int never = -1;
+
+static int deeper(int depth) {
+    volatile char frame[1024];
+    frame[0] = (char)depth;
+    return depth == never ? 0 : deeper(depth + 1) + frame[0];
+}
+
+static void overflow(void) {
+    deeper(0);
+}
+
+static int start_overflow(void) {
+    port_thread_switch(port_thread_new(overflow));
+    return 0;
+}
+
 int main(int argc, char** argv) {
     int i, failed, tested, skipped = 0;
     uint32_t places[1];
@@ -276,6 +297,10 @@ int main(int argc, char** argv) {
         volatile uint32_t* volatile null_field = (uint32_t*)(uintptr_t)0x10;
         printf("memory test: reading address 0x10 outside the game's code\n");
         return (int)*null_field;
+    }
+    if (argc > 1 && strcmp(argv[1], "stack") == 0) {
+        printf("memory test: a thread of the game's code goes past the end of its stack\n");
+        return port_thread_run_main(start_overflow);
     }
     if (argc > 1 && strcmp(argv[1], "ram") == 0) {
         void (*volatile in_ram)(void) = (void (*)(void))(uintptr_t)0x80010000u;

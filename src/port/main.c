@@ -1,6 +1,6 @@
 /* The port's program: maps the PS1's memory (memory.c), loads MAIN from the
  * player's disc into the PS1's RAM (loader.c) and calls the game's main
- * (reset.c).
+ * (reset.c) on the game's main thread (threads.c).
  *
  *   fft_port [BIN]
  *
@@ -15,6 +15,13 @@
 #include "loader.h"
 #include "memory.h"
 #include "program.h"
+#include "threads.h"
+
+static int run_game(void) {
+    fprintf(stderr, "port: the game's main starts\n");
+    port_run_game();
+    return 0;
+}
 
 int main(int argc, char** argv) {
     const char* bin = argc > 1 ? argv[1] : "scus-94221.bin";
@@ -29,8 +36,7 @@ int main(int argc, char** argv) {
     if (port_loader_start(bin, stderr) != 0) {
         return 2;
     }
-    fprintf(stderr, "port: the game's main starts\n");
-    port_run_game();
+    port_thread_run_main(run_game);
     fprintf(stderr, "port: the game's main returned, which on the PS1 reaches a break\n");
     return 1;
 }

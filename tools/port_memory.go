@@ -170,8 +170,9 @@ const portGameObjects = "CMakeFiles/fft.dir/"
 // testPortMemory writes the forms of memory access in the game's objects of
 // dir, builds the test of the fault handler and runs it where the host runs
 // target's programs: once over every form, which must all agree with the
-// CPU, once with a fault outside the game's code and once with a jump into
-// the PS1's RAM, each of which must stop the program with status 3.
+// CPU, once with a fault outside the game's code, once with a jump into the
+// PS1's RAM and once with a thread past the end of its stack, each of which
+// must stop the program with status 3.
 func (p project) testPortMemory(dir, target string, jobs int) error {
 	objectSources, err := p.portObjectSources(dir)
 	if err != nil {
@@ -227,6 +228,7 @@ func (p project) testPortMemory(dir, target string, jobs int) error {
 	for _, stop := range []struct{ argument, says, what string }{
 		{"outside", "port: a memory fault at ", "a fault outside the game's code"},
 		{"ram", "port: a jump into the PS1's RAM", "a jump into the PS1's RAM"},
+		{"stack", "port: an access past the end of a stack of the game's code", "a thread past the end of its stack"},
 	} {
 		output, err = exec.Command(program, stop.argument).CombinedOutput()
 		var exit *exec.ExitError
@@ -234,6 +236,6 @@ func (p project) testPortMemory(dir, target string, jobs int) error {
 			return fmt.Errorf("port %s: %s did not stop the memory test with status 3: %v\n%s", target, stop.what, err, output)
 		}
 	}
-	fmt.Printf("port %s: memory test: %s; a fault outside the game's code and a jump into the PS1's RAM stop it\n", target, summary)
+	fmt.Printf("port %s: memory test: %s; a fault outside the game's code, a jump into the PS1's RAM and a thread past the end of its stack stop it\n", target, summary)
 	return nil
 }

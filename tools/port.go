@@ -238,8 +238,9 @@ func portTargetSelection(selection string) ([]string, error) {
 
 // buildPort is make build with an edition that builds PORT: the C sources
 // compiled for each of targets in build/<edition>/<target>, with PSY-Z and
-// SDL3, then each source target/port.yaml lists built apart, which must
-// still fail, then the copy of its object each compiled function row gets,
+// SDL3, then the layouts of the types the game's code and PSY-Z both define
+// (checkPortABI), then each source target/port.yaml lists built apart, which
+// must still fail, then the copy of its object each compiled function row gets,
 // with its names bound (bindPort), the program that links them
 // (checkPortProgram), and the tests of the fault handler (testPortMemory),
 // of the port's C of the game's assembly (testPortTwins), of the loader
@@ -304,6 +305,9 @@ func (p project) buildPort(config *projectConfig, edition *buildEdition, targets
 				}
 			}
 		}
+		if err := p.writePortABISources(dir); err != nil {
+			return err
+		}
 		if err := p.configurePort(dir, target, sourcesFile); err != nil {
 			return err
 		}
@@ -314,6 +318,9 @@ func (p project) buildPort(config *projectConfig, edition *buildEdition, targets
 		if len(failed) > 0 {
 			return fmt.Errorf("port %s: the compile failed for %s (%s):\n  %s\nfix each, or list in %s, with why, one that waits for its port code",
 				target, sourceCount(len(failed)), p.relative(filepath.Join(dir, "build.log")), strings.Join(failed, "\n  "), portPath)
+		}
+		if err := p.checkPortABI(dir, target, jobs); err != nil {
+			return err
 		}
 		if err := p.checkPortPending(dir, target, pending, jobs); err != nil {
 			return err

@@ -1,8 +1,8 @@
 /* The reset. On the PS1 main stores its stack pointer before it starts the
  * game loop, and a reset (main_system_reset_game) loads it back and starts
- * the loop again, which drops every frame in between. Here the program's
- * stack below port_run_game is dropped the same way, with longjmp, from the
- * game loop's own stack when a thread resets. */
+ * the loop again, which drops every frame in between. Here the game's main
+ * thread drops its frames below port_run_game the same way, with longjmp, on
+ * its own stack when another thread resets. */
 #include <setjmp.h>
 
 #include "fft/port.h"

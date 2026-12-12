@@ -16,6 +16,11 @@ list(TRANSFORM FFT_PORT_PENDING PREPEND "${FFT_ROOT}/")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(SDL_UNIX_CONSOLE_BUILD ON CACHE BOOL "" FORCE)
 endif()
+# The game's primitives and ordering tables have the PS1's layout, a tag of
+# one word with a 24-bit address, which PSY-Z takes with PSYZ_PS1_PRIMS: every
+# list lies in the RAM at 0x80000000 or on a stack of the game's code, which
+# threads.c keeps past it, in the 16 MiB a 24-bit address reaches.
+set(PSYZ_PS1_PRIMS ON CACHE BOOL "" FORCE)
 add_subdirectory(${FFT_ROOT}/external/psyz/psyz psyz)
 
 # The game compiles as gnu89 with the project's headers alone, and as the
@@ -99,6 +104,21 @@ function(fft_port_program target)
         target_link_options(${target} PRIVATE -no-pie)
     endif()
 endfunction()
+
+# The probes of the types both the game's code and PSY-Z define: one with
+# the headers of include/psx and the game's flags, one with PSY-Z's headers
+# and its own, each with every type in its debug information, which make
+# build EDITION=port writes to abi/ and whose layouts it compares. Each is a
+# shared library, linked so that its debug information's relocations are
+# resolved, with no code.
+add_library(fft_abi_game SHARED EXCLUDE_FROM_ALL ${CMAKE_BINARY_DIR}/abi/game.c)
+fft_port_game(fft_abi_game)
+add_library(fft_abi_psyz SHARED EXCLUDE_FROM_ALL ${CMAKE_BINARY_DIR}/abi/psyz.c)
+target_link_libraries(fft_abi_psyz PRIVATE psyz)
+foreach(probe IN ITEMS fft_abi_game fft_abi_psyz)
+    set_target_properties(${probe} PROPERTIES PREFIX "")
+    target_compile_options(${probe} PRIVATE -g -fno-eliminate-unused-debug-types)
+endforeach()
 
 # The test of memory.c, over the forms of memory access through a register
 # in the game's objects, which make build EDITION=port writes to

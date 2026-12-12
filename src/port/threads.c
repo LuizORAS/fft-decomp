@@ -1,10 +1,21 @@
 /* The game's threads in the port. On the PS1 a thread runs on the stack in
  * its slot of g_threads, some 900 bytes, and thread_yield goes from one to
  * the next by its saved registers. Here each runs on a host stack of its own,
- * outside the PS1's memory, as the system's own kind of thread that another
- * one switches to: a fiber on Windows, a context elsewhere. All of them run
- * in the program's one thread of the system, one at a time: PSY-Z's kernel
- * lock and the window's graphics belong to that one.
+ * as the system's own kind of thread that another one switches to: a fiber
+ * on Windows, a context elsewhere. All of them run in the program's one
+ * thread of the system, one at a time: PSY-Z's kernel lock and the window's
+ * graphics belong to that one.
+ *
+ * The game builds primitives and ordering tables on its stacks, and a list
+ * holds the PS1's 24-bit addresses, which reach the 16 MiB from 0x80000000.
+ * So every stack of the game's code lies in [STACKS_ADDR, STACKS_END), past
+ * the RAM and its mirrors, which memory.c reserves: the game's main thread's,
+ * which runs the game from its main, and each of the others', each above
+ * a page no stack holds, where a thread that passes its stack's end faults.
+ * On Windows a fiber starts on the system's stack and moves to its own, whose
+ * bounds the thread's information block gets after each switch, as the
+ * system's exception handling reads them there; that page is the system's
+ * guard page, as below its own stacks, where it raises a stack overflow.
  *
  * A slot's saved stack pointer names its thread here, so that a copy of a
  * slot, which REQUIRE puts back later, keeps its thread. A thread that no
@@ -29,28 +40,37 @@
 #include "memory.h"
 
 enum {
-    STACK_BYTES = 0x100000,
-    GUARD_BYTES = 0x1000, /* at the stack's end, where a thread that passes it faults */
-    THREADS_KEPT = 32,    /* made before one that is over is looked for */
-    THREADS_MAX = 256
+    /* Below the main thread's stack, which no stack holds, so that a frame
+     * past its end faults there rather than in the RAM's mirrors. */
+    LOW_BYTES = 0x10000,
+    MAIN_STACK_BYTES = 0x100000, /* the game's main thread's */
+    GUARD_BYTES = 0x1000,        /* the page below each stack */
+    STACK_BYTES = 0x30000,       /* each other thread's, after the main one's */
+    THREADS_MAX = 1 + (STACKS_END - STACKS_ADDR - LOW_BYTES - MAIN_STACK_BYTES) / (GUARD_BYTES + STACK_BYTES)
 };
 
 typedef struct host_thread {
     void (*code)(void);
     int in_use;
+    char* stack; /* its lowest address, above the space no stack holds */
+    uint32_t stack_bytes;
 #ifdef _WIN32
     void* fiber;
 #else
-    char* stack;
     ucontext_t context;
 #endif
 } host_thread_t;
 
-/* The first one is the program's own, whose stack is main's. */
+/* The first one is the game's main thread. */
 static host_thread_t threads[THREADS_MAX];
 static int thread_count;
 static host_thread_t* running;
-/* What the program's own thread calls when it goes on. */
+/* The program's own thread, on the system's stack, which waits while the
+ * game's main thread runs. */
+static host_thread_t program;
+static int (*main_function)(void);
+static int main_result;
+/* What the game's main thread calls when it goes on. */
 static void (*main_calls)(void);
 
 static void stop(const char* what) {
@@ -58,62 +78,146 @@ static void stop(const char* what) {
     exit(3);
 }
 
-static void init(void) {
-    if (running != NULL) {
+/* Gives thread its stack, the first time. */
+static void give_stack(host_thread_t* thread) {
+    int index = (int)(thread - threads);
+    uint32_t addr = STACKS_ADDR + LOW_BYTES
+        + (index == 0 ? 0 : MAIN_STACK_BYTES + (uint32_t)(index - 1) * (GUARD_BYTES + STACK_BYTES) + GUARD_BYTES);
+    uint32_t bytes = index == 0 ? MAIN_STACK_BYTES : STACK_BYTES;
+    char* stack = (char*)(uintptr_t)addr;
+    if (thread->stack != NULL) {
         return;
     }
-    running = &threads[0];
-    running->in_use = 1;
-    thread_count = 1;
 #ifdef _WIN32
-    running->fiber = ConvertThreadToFiber(NULL);
-    if (running->fiber == NULL) {
-        stop("the system makes no fiber of the program's thread");
+    if (VirtualAlloc(stack, bytes, MEM_COMMIT, PAGE_READWRITE) != stack
+        || VirtualAlloc(stack - GUARD_BYTES, GUARD_BYTES, MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD)
+            != stack - GUARD_BYTES) {
+        stop("the system gives no stack for a thread where memory.c reserved them");
+    }
+#else
+    if (mmap(stack, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != stack) {
+        stop("the system gives no stack for a thread where memory.c reserved them");
     }
 #endif
+    thread->stack = stack;
+    thread->stack_bytes = bytes;
 }
 
-/* On the PS1 a thread starts with its return address at its own code, so
- * code that returns starts again. */
+/* What a thread runs on its own stack: the game's main thread runs
+ * main_function once and goes back to the program; another one starts again
+ * whenever its code returns, as on the PS1 a thread starts with its return
+ * address at its own code. */
 static void run(void) {
+    if (running == &threads[0]) {
+        main_result = main_function();
+        running = &program;
+#ifdef _WIN32
+        SwitchToFiber(program.fiber);
+#else
+        setcontext(&program.context);
+#endif
+        stop("the program's thread does not go on");
+    }
     for (;;) {
         running->code();
     }
 }
 
 #ifdef _WIN32
-/* Windows does not align a fiber's stack as GCC's code expects. */
-static void CALLBACK __attribute__((force_align_arg_pointer)) run_fiber(void* nothing) {
-    (void)nothing;
+/* The thread's information block, whose stack bounds and exception handler
+ * chain belong to the stack the code runs on. */
+static NT_TIB* information_block(void) {
+    return (NT_TIB*)NtCurrentTeb();
+}
+
+/* Gives the system thread's stack bounds to the running thread's stack: its
+ * top, its end and, in the thread environment block's field at 0xE0C, the
+ * lowest address of its reservation, the guard page, below which the system
+ * never grows it. */
+static void set_bounds(void) {
+    NT_TIB* tib = information_block();
+    tib->StackBase = running->stack + running->stack_bytes;
+    tib->StackLimit = running->stack;
+    *(void**)((char*)tib + 0xE0C) = running->stack - GUARD_BYTES;
+}
+
+/* The running thread on its own stack, with no exception handler of the
+ * stack it leaves in the chain. */
+static void __attribute__((noreturn, noinline)) on_own_stack(void) {
+    information_block()->ExceptionList = (void*)-1;
+    set_bounds();
     run();
+    stop("a thread of the game ends");
+}
+
+/* Where a fiber starts, on the system's stack: it moves to the thread's, 16
+ * bytes aligned below its top, as GCC's code expects at a call. */
+static void CALLBACK __attribute__((force_align_arg_pointer)) start_fiber(void* thread) {
+    host_thread_t* own = thread;
+    char* top = own->stack + own->stack_bytes - 16;
+    __asm__ volatile("movl %0, %%esp\n\tcall *%1" : : "r"(top), "r"(on_own_stack) : "memory");
 }
 #endif
 
 /* Has thread start from its code when it next runs. */
 static void prepare(host_thread_t* thread) {
+    give_stack(thread);
 #ifdef _WIN32
     if (thread->fiber != NULL) {
         DeleteFiber(thread->fiber);
     }
-    thread->fiber = CreateFiberEx(0, STACK_BYTES, 0, run_fiber, NULL);
+    thread->fiber = CreateFiberEx(0x1000, 0x10000, 0, start_fiber, thread);
     if (thread->fiber == NULL) {
         stop("the system makes no more fibers");
     }
 #else
-    if (thread->stack == NULL) {
-        void* stack = mmap(
-            NULL, STACK_BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_STACK, -1, 0);
-        if (stack == MAP_FAILED || mprotect(stack, GUARD_BYTES, PROT_NONE) != 0) {
-            stop("the system gives no stack for a thread");
-        }
-        thread->stack = stack;
-    }
     getcontext(&thread->context);
     thread->context.uc_stack.ss_sp = thread->stack;
-    thread->context.uc_stack.ss_size = STACK_BYTES;
+    thread->context.uc_stack.ss_size = thread->stack_bytes;
     thread->context.uc_link = NULL;
     makecontext(&thread->context, run, 0);
 #endif
+}
+
+static void check_started(void) {
+    if (running == NULL || running == &program) {
+        stop("the game's threads are used before its main thread runs");
+    }
+}
+
+/* Goes on with to: the thread the system switches to, whose bounds a fiber
+ * sets again once it goes on itself. */
+static void go_on(host_thread_t* to) {
+    host_thread_t* from = running;
+    running = to;
+#ifdef _WIN32
+    SwitchToFiber(to->fiber);
+    if (running != &program) {
+        set_bounds();
+    }
+#else
+    swapcontext(&from->context, &to->context);
+#endif
+    (void)from;
+}
+
+int port_thread_run_main(int (*function)(void)) {
+    if (running != NULL) {
+        stop("the game's main thread runs twice");
+    }
+    running = &program;
+#ifdef _WIN32
+    program.fiber = ConvertThreadToFiber(NULL);
+    if (program.fiber == NULL) {
+        stop("the system makes no fiber of the program's thread");
+    }
+#endif
+    main_function = function;
+    threads[0].in_use = 1;
+    thread_count = 1;
+    prepare(&threads[0]);
+    go_on(&threads[0]);
+    return main_result;
 }
 
 /* The thread a word of the PS1's RAM names, or NULL. */
@@ -149,22 +253,22 @@ static host_thread_t* unused(void) {
 }
 
 void* port_thread_current(void) {
-    init();
+    check_started();
     return running;
 }
 
 void* port_thread_new(void (*code)(void)) {
     host_thread_t* thread;
-    init();
+    check_started();
     thread = unused();
-    if (thread == NULL && thread_count >= THREADS_KEPT) {
+    if (thread == NULL && thread_count == THREADS_MAX) {
         find_unused();
         thread = unused();
+        if (thread == NULL) {
+            stop("the game has more threads than the stacks of its code hold");
+        }
     }
     if (thread == NULL) {
-        if (thread_count == THREADS_MAX) {
-            stop("the game has too many threads");
-        }
         thread = &threads[thread_count++];
     }
     thread->in_use = 1;
@@ -174,17 +278,13 @@ void* port_thread_new(void (*code)(void)) {
 }
 
 void port_thread_switch(void* thread) {
-    host_thread_t *to = named((uint32_t)(uintptr_t)thread), *from = running;
+    host_thread_t* to = named((uint32_t)(uintptr_t)thread);
+    check_started();
     if (to == NULL || to - threads >= thread_count) {
         stop("the game goes on with a thread it never started");
     }
-    if (to != from) {
-        running = to;
-#ifdef _WIN32
-        SwitchToFiber(to->fiber);
-#else
-        swapcontext(&from->context, &to->context);
-#endif
+    if (to != running) {
+        go_on(to);
     }
     if (running == &threads[0] && main_calls != NULL) {
         void (*function)(void) = main_calls;
@@ -194,7 +294,7 @@ void port_thread_switch(void* thread) {
 }
 
 void port_thread_run_on_main(void (*function)(void)) {
-    init();
+    check_started();
     main_calls = function;
     port_thread_switch(&threads[0]);
 }

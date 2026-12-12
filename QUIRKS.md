@@ -1562,6 +1562,13 @@ through headers.
   refused reads and stalls in `error_count`, which nothing reads, so a disc error
   restarts the read indefinitely. `main_file_poll_load` also counts `wait_frames`,
   which nothing reads; its stall timeout uses `g_main_system_frame_timer`.
+- The game builds GPU primitives, and some ordering tables, in its stack frames
+  and links them by the PS1's tags, whose 24 bits address the next packet:
+  `main_boot_fade_in_squaresoft_logo` keeps both its ordering tables and its fading
+  `POLY_F4`s in its frame. Every address of the PS1's RAM lies in the 16 MiB a tag
+  reaches; a program's stack on another machine does not. Fixed under `PORT`: the stacks of the
+  game's code lie at `0x80800000`-`0x80FFFFFF` (`src/port/threads.c`), and PSY-Z's
+  PS1 mode keeps the PS1's tags.
 
 ## Pointers held in 32-bit integers
 
