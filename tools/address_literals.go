@@ -47,12 +47,16 @@ func isAddressLiteral(text string) (uint32, bool) {
 }
 
 // findAddressLiterals lists the RAM addresses written as numbers in the code
-// of every .c and .h file under dirs, except a header's #define lines.
+// of every .c and .h file under dirs, except a header's #define lines and
+// the port's platform code, which maps the PS1's memory.
 func findAddressLiterals(root string, dirs []string) ([]addressLiteral, error) {
 	var found []addressLiteral
 	for _, dir := range dirs {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
+				return err
+			}
+			if err := skipPortPlatform(root, path, entry); err != nil {
 				return err
 			}
 			extension := filepath.Ext(path)

@@ -1,7 +1,6 @@
 #include "fft/battle_camera.h"
 #include "fft/battle_gfx.h"
-#include "psx/gte_inline.h"
-#include "psx/gte_inline_split.h"
+#include "psx/gte.h"
 #include "psx/libgpu.h"
 #include "psx/libgte.h"
 #include "psx/types.h"

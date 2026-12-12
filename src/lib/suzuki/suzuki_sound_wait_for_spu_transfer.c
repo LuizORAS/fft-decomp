@@ -1,8 +1,13 @@
 #include "psx/suzuki.h"
 #include "psx/types.h"
 
-/* Volatile view: the target re-reads the transfer flag on every poll. */
+/* Volatile view: the target re-reads the transfer flag on every poll. The
+ * port's compiler refuses the second declaration, so its view is a cast. */
+#ifdef PORT
+#    define g_suzuki_sound_driver_flags (*(volatile s16*)&g_suzuki_sound_driver_flags)
+#else
 extern volatile s16 g_suzuki_sound_driver_flags;
+#endif
 
 /* With MAIN_SUZUKI_SOUND_SPU_TRANSFER_WAIT in flags, spin until the SPU transfer
  * callback clears the transfer-busy flag. Returns the first 16-bit field of the

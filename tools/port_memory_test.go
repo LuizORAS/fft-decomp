@@ -1,0 +1,79 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestPortMemoryForms(t *testing.T) {
+	disassembly := strings.Join([]string{
+		"CMakeFiles/fft.dir/work/src/battle/a.c.o:     file format elf32-i386",
+		"00000000 <battle_a>:",
+		"   0:\t8b 4e 1c                                        \tmov    0x1c(%esi),%ecx",
+		"   3:\t8b 4f 08                                        \tmov    0x8(%edi),%ecx",
+		"   6:\t89 04 99                                        \tmov    %eax,(%ecx,%ebx,4)",
+		"   9:\tc6 43 de 80                                     \tmovb   $0x80,-0x22(%ebx)",
+		"   d:\t8b 44 24 04                                     \tmov    0x4(%esp),%eax",
+		"  11:\t8b 80 00 00 00 00                               \tmov    0x0(%eax),%eax",
+		"\t\t\t13: R_386_32\tg_battle_table",
+		"  17:\t8d 04 40                                        \tlea    (%eax,%eax,2),%eax",
+		"  1a:\tff 50 08                                        \tcall   *0x8(%eax)",
+		"  1d:\tf3 a5                                           \trep movsl %ds:(%esi),%es:(%edi)",
+		"  1f:\t66 0f 1f 44 00 00                               \tnopw   0x0(%eax,%eax,1)",
+		"  25:\t0f b7 04 40                                     \tmovzwl (%eax,%eax,2),%eax",
+		"  29:\t8b 81 00 00 00 00                               \tmov    0x0(%ecx),%eax",
+		"\t\t\t2b: dir32\t_g_world_table",
+		"  2f:\ta1 00 00 00 00                                  \tmov    0x0,%eax",
+		"  34:\t8b 14 85 10 00 00 00                            \tmov    0x10(,%eax,4),%edx",
+		"\t\t\t37: R_386_32\tg_battle_table",
+	}, "\n")
+	forms, err := portMemoryForms([]byte(disassembly))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []portMemoryForm{
+		{bytes: []byte{0x8b, 0x4e, 0x1c}, base: 6, index: -1, scale: 1, disp: 0x1c, text: "mov 0x1c(%esi),%ecx"},
+		{bytes: []byte{0x89, 0x04, 0x99}, base: 1, index: 3, scale: 4, text: "mov %eax,(%ecx,%ebx,4)"},
+		{bytes: []byte{0xc6, 0x43, 0xde, 0x80}, base: 3, index: -1, scale: 1, disp: -0x22, text: "movb $0x80,-0x22(%ebx)"},
+		{bytes: []byte{0x0f, 0xb7, 0x04, 0x40}, base: 0, index: 0, scale: 2, text: "movzwl (%eax,%eax,2),%eax"},
+		{bytes: []byte{0x8b, 0x14, 0x85, 0x10, 0x00, 0x00, 0x00}, base: -1, index: 0, scale: 4, disp: 0x10, text: "mov 0x10(,%eax,4),%edx"},
+	}
+	if len(forms) != len(want) {
+		t.Fatalf("got %d forms: %+v", len(forms), forms)
+	}
+	for index, form := range forms {
+		expected := want[index]
+		if string(form.bytes) != string(expected.bytes) || form.base != expected.base || form.index != expected.index ||
+			form.scale != expected.scale || form.disp != expected.disp || form.text != expected.text {
+			t.Errorf("form %d: got %+v, want %+v", index, form, expected)
+		}
+	}
+	header := string(portMemoryFormsHeader("linux32", forms[:1]))
+	if !strings.Contains(header, `{3, {0x8b, 0x4e, 0x1c}, 6, -1, 1, 28, "mov 0x1c(%esi),%ecx"},`) {
+		t.Fatalf("header:\n%s", header)
+	}
+}
+
+func TestSkipPortPlatform(t *testing.T) {
+	root := t.TempDir()
+	for _, file := range []string{"src/battle/battle_a.c", "src/port/memory.c", "src/port/test/memory_test.c"} {
+		path := filepath.Join(root, filepath.FromSlash(file))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("int x;\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := validateSourceInventory(root, "src", map[string]bool{"src/battle/battle_a.c": true}, "test"); err != nil {
+		t.Fatalf("src/port read as the game's: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "src", "battle", "orphan.c"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateSourceInventory(root, "src", map[string]bool{"src/battle/battle_a.c": true}, "test"); err == nil {
+		t.Fatal("an orphan outside src/port passed")
+	}
+}

@@ -1,0 +1,4 @@
+# The C sources the native port cannot compile yet, each with the reason: they
+# need their port code under PORT. make build EDITION=port fails on any other
+# source that does not compile and on a listed one that does.
+pending: []

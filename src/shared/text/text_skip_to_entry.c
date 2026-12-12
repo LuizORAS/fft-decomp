@@ -9,6 +9,18 @@
  * The retail helper is hand-written: trapping addi/add, $t0-$t2 scratch registers and empty branch delay
  * slots, which the asm statement keeps. */
 const u8* text_skip_to_entry(const u8* text, s32 entry_index) {
+/* The port scans in C (QUIRKS.md). */
+#ifdef PORT
+    s32 index = 0;
+
+    while (index != entry_index) {
+        if ((*text & 0xfe) == 0xfe) {
+            index++;
+        }
+        text++;
+    }
+    return text;
+#else
     const u8* result;
     const u8* cursor = text;
     s32 index = entry_index;
@@ -30,4 +42,5 @@ const u8* text_skip_to_entry(const u8* text, s32 entry_index) {
         : "1"(cursor), "r"(index)
         : "$8", "$9", "$10");
     return result;
+#endif
 }

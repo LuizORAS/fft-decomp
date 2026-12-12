@@ -31,6 +31,7 @@ type projectConfig struct {
 	RAM      *ramMap       // target/ram.yaml; nil when the checkout has none
 	Editions *editionsFile // target/editions.yaml; nil when the checkout has none
 	Edits    *editsFile    // target/edits.yaml; nil when the checkout has none
+	Port     *portFile     // target/port.yaml; nil when the checkout has none
 	byID     map[string]*moduleSpec
 	// discFiles are the layout's files by path, for the disc words.
 	discFiles map[string]discFileFact
@@ -119,6 +120,7 @@ type functionSpec struct {
 	Source       string   // empty: <source_dir>/<name>.c, or .s when Asm is set
 	SourceSymbol string   // empty: Name; C definition compiled separately for this entry
 	Asm          string   // why this function is standalone assembly
+	Twin         string   // with Asm: the C source beside it that the port compiles; "" until it has one
 	Rodata       []rodataSpec
 }
 
@@ -480,6 +482,12 @@ func (p project) loadProjectConfig() (*projectConfig, error) {
 			}
 			continue
 		}
+		if relative == portPath {
+			if config.Port, err = parsePort(data); err != nil {
+				return nil, fmt.Errorf("%s: %w", relative, err)
+			}
+			continue
+		}
 		for index, document := range splitYAMLDocuments(data) {
 			module, err := parseModuleConfig(document)
 			if err != nil {
@@ -523,7 +531,25 @@ func (p project) loadProjectConfig() (*projectConfig, error) {
 			}
 		}
 	}
+	for _, m := range config.Modules {
+		for index := range m.Functions {
+			f := &m.Functions[index]
+			if f.Asm == "" || strings.HasPrefix(m.sourceOf(f), psyqLibraryDir) {
+				continue
+			}
+			twin := twinSource(m.sourceOf(f))
+			if _, err := os.Stat(filepath.Join(p.root, filepath.FromSlash(twin))); err == nil {
+				f.Twin = twin
+			}
+		}
+	}
 	return config, nil
+}
+
+// twinSource is the C twin's path of a routine in assembly: beside it, with
+// its name.
+func twinSource(source string) string {
+	return strings.TrimSuffix(source, ".s") + ".c"
 }
 
 // splitYAMLDocuments splits a stream at `---` lines, keeping each document's
@@ -970,6 +996,9 @@ func renderConfigFiles(config *projectConfig) map[string][]byte {
 	if config.Edits != nil {
 		files[editsPath] = renderEdits(config.Edits)
 	}
+	if config.Port != nil {
+		files[portPath] = renderPort(config.Port)
+	}
 	for path, modules := range grouped {
 		sort.Slice(modules, func(i, j int) bool { return modules[i].ID < modules[j].ID })
 		var out bytes.Buffer
@@ -1101,6 +1130,7 @@ func (p project) validateProjectConfig(config *projectConfig) error {
 		validateEditions(config.Editions, fail)
 	}
 	validateEdits(config, fail)
+	validatePort(config, fail)
 	validateFixedMarkers(config.Editions, quirks, fail)
 	for _, m := range config.Modules {
 		label := m.path + " " + m.ID
@@ -1197,6 +1227,12 @@ func (p project) validateProjectConfig(config *projectConfig) error {
 			}
 			moduleSources[source] = f.Name
 			sources[source] = true
+			if f.Twin != "" {
+				sources[f.Twin] = true
+				if !quirksMarkFixed(quirks, portOption, []string{f.Name}) {
+					fail("%s has its C twin, %s, but its %s entry does not say \"Fixed under `%s`\"", where, f.Twin, mapQuirksFile, portOption)
+				}
+			}
 			for _, rodata := range f.Rodata {
 				if rodata.Size <= 0 || !m.contains(rodata.Addr, rodata.Size) {
 					fail("%s: rodata 0x%08x lies outside the module image", where, rodata.Addr)
