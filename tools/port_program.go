@@ -10,6 +10,8 @@ import (
 	"debug/pe"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,6 +44,63 @@ const (
 	portTitleFunction = "open_title_update_menu"
 	portTitleFrames   = 9000
 )
+
+// portTitleShot is the emulator's picture of the title screen's menu in the
+// smoke's first session (tools/emulator.lua's title step, its first
+// checkpoint), taken 90 frames after the menu's first call with the pad
+// released; the program's is taken at that call, which must show the same
+// screen.
+const portTitleShot = "new-game/01-title.png"
+
+// portTitleReference is the emulator's picture of the title screen's menu on
+// the disc of the PS1 edition the port edition builds with PORT added (the
+// one whose options are the port's but PORT), which make smoke
+// EDITION=<that edition> writes; "" when no PS1 edition has those options.
+func (p project) portTitleReference(config *projectConfig, port *buildEdition) string {
+	for _, edition := range config.Editions.Editions {
+		if !slices.Contains(edition.Options, portOption) &&
+			len(edition.Options) == len(port.Options)-1 &&
+			!slices.ContainsFunc(edition.Options, func(option string) bool { return !slices.Contains(port.Options, option) }) {
+			return filepath.Join(p.root, "build", edition.Name, "smoke", filepath.FromSlash(portTitleShot))
+		}
+	}
+	return ""
+}
+
+// portShotDifference counts the pixels where two pictures of the TV differ
+// in the PS1's 15-bit color: the emulator writes each 5-bit level shifted up
+// three bits, PSY-Z scales it to 255 ((level * 255 + 15) / 31), and either
+// gives the level back shifted down three bits.
+func portShotDifference(file, reference string) (int, error) {
+	pictures := make([]image.Image, 2)
+	for i, name := range []string{file, reference} {
+		in, err := os.Open(name)
+		if err != nil {
+			return 0, err
+		}
+		pictures[i], _, err = image.Decode(in)
+		in.Close()
+		if err != nil {
+			return 0, fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	bounds, other := pictures[0].Bounds(), pictures[1].Bounds()
+	if bounds.Dx() != other.Dx() || bounds.Dy() != other.Dy() {
+		return 0, fmt.Errorf("the pictures are %dx%d and %dx%d", bounds.Dx(), bounds.Dy(), other.Dx(), other.Dy())
+	}
+	differ := 0
+	for y := 0; y < bounds.Dy(); y++ {
+		for x := 0; x < bounds.Dx(); x++ {
+			r0, g0, b0, _ := pictures[0].At(bounds.Min.X+x, bounds.Min.Y+y).RGBA()
+			r1, g1, b1, _ := pictures[1].At(other.Min.X+x, other.Min.Y+y).RGBA()
+			// RGBA gives 16 bits a channel: the 8-bit level is the high byte.
+			if r0>>11 != r1>>11 || g0>>11 != g1>>11 || b0>>11 != b1>>11 {
+				differ++
+			}
+		}
+	}
+	return differ, nil
+}
 
 // checkPortProgram checks the program of dir. The PS1's RAM must not be
 // executable, which it is in a 32-bit Linux program that does not mark its
@@ -189,8 +248,10 @@ func readPEPortProgram(path string) (map[string]uint32, string, error) {
 // there, where it must reach the game's main and then the title screen's
 // menu (portTitleFunction), where it stops, once through the opening movie
 // and once tapping Start. Each stop is status 4, and is the last of the
-// port's lines.
-func (p project) testPortProgram(dir, target string) error {
+// port's lines. At each stop on the title's menu the program writes the
+// picture the TV shows (--shot, title.png and title-start.png in dir), which
+// must equal reference, the emulator's, pixel for pixel when it is there.
+func (p project) testPortProgram(dir, target, reference string) error {
 	program := filepath.Join(dir, portProgramName)
 	if !portRunsHere(target) {
 		fmt.Printf("port %s: the program built (%s.exe), to run on its system\n", target, p.relative(program))
@@ -198,22 +259,32 @@ func (p project) testPortProgram(dir, target string) error {
 	}
 	// A run's stop is the line that starts with stop and ends with stopEnd.
 	type programRun struct {
-		name, out, reach, stop, stopEnd string
-		args                            []string
+		name, out, reach, stop, stopEnd, shot string
+		args                                  []string
 	}
-	runs := []programRun{{"the synthetic disc", program + ".synthetic.out", portStopsAtMain, portStopsAtMain, "",
+	runs := []programRun{{"the synthetic disc", program + ".synthetic.out", portStopsAtMain, portStopsAtMain, "", "",
 		[]string{"--stop-at-main", filepath.Join(dir, "test", "loader_synthetic.bin")}}}
 	bin := filepath.Join(p.root, targetInput)
 	_, binErr := os.Stat(bin)
 	if binErr == nil {
-		title := []string{"--stop-at", portTitleFunction, "--frames", strconv.Itoa(portTitleFrames)}
+		title := func(shot string, args ...string) []string {
+			return append(append([]string{"--stop-at", portTitleFunction, "--frames", strconv.Itoa(portTitleFrames),
+				"--shot", shot}, args...), bin)
+		}
 		stop, stopEnd := "port: the game reaches "+portTitleFunction+" at frame ", ", where --stop-at stops it"
+		shot, startShot := filepath.Join(dir, "title.png"), filepath.Join(dir, "title-start.png")
 		runs = append(runs,
-			programRun{targetInput, program + ".out", portGameStarts, stop, stopEnd, append(title, bin)},
+			programRun{targetInput, program + ".out", portGameStarts, stop, stopEnd, shot, title(shot)},
 			programRun{targetInput + ", tapping Start", program + ".start.out", portGameStarts, stop, stopEnd,
-				append(append(title[:len(title):len(title)], "--tap", "start"), bin)})
+				startShot, title(startShot, "--tap", "start")})
 	}
+	_, referenceErr := os.Stat(reference)
 	for _, run := range runs {
+		if run.shot != "" {
+			if err := os.Remove(run.shot); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		output, err := exec.CommandContext(ctx, program, run.args...).CombinedOutput()
 		cancel()
@@ -248,10 +319,34 @@ func (p project) testPortProgram(dir, target string) error {
 		if stop > reached {
 			then = strings.TrimPrefix(run.reach, "port: ") + ", then " + then
 		}
+		if run.shot != "" {
+			if _, err := os.Stat(run.shot); err != nil {
+				return fmt.Errorf("port %s: the program over %s wrote no picture (%s): %v", target, run.name,
+					p.relative(run.out), err)
+			}
+			then += "; its picture " + p.relative(run.shot)
+			if referenceErr == nil {
+				differ, err := portShotDifference(run.shot, reference)
+				if err != nil || differ > 0 {
+					if err == nil {
+						err = fmt.Errorf("%d pixels differ", differ)
+					}
+					return fmt.Errorf("port %s: the program's picture %s is not the emulator's %s: %v", target,
+						p.relative(run.shot), p.relative(reference), err)
+				}
+				then += ", the emulator's pixel for pixel"
+			}
+		}
 		fmt.Printf("port %s: the program over %s: %s%s\n", target, run.name, words, then)
 	}
 	if binErr != nil {
 		fmt.Printf("port %s: the program: no %s at the repository's root, so the synthetic disc alone\n", target, targetInput)
+	} else if reference == "" {
+		fmt.Printf("port %s: the program: no PS1 edition has the port's options but %s, so its pictures are not compared\n",
+			target, portOption)
+	} else if referenceErr != nil {
+		fmt.Printf("port %s: the program: no picture of the emulator's title (%s, from make smoke), so its pictures are not compared\n",
+			target, p.relative(reference))
 	}
 	return nil
 }

@@ -2,9 +2,10 @@
  * player's disc into the PS1's RAM (loader.c) and calls the game's main
  * (reset.c) on the game's main thread (threads.c), on PSY-Z's counted clock:
  * each VSync of the game is one frame of the console's time, and no time
- * passes between two.
+ * passes between two. PSY-Z draws in software, into a VRAM of its own, and
+ * opens no window.
  *
- *   fft_port [--stop-at-main | --stop-at FUNCTION] [--frames N] [--tap BUTTONS] [BIN]
+ *   fft_port [--stop-at-main | --stop-at FUNCTION] [--frames N] [--tap BUTTONS] [--shot FILE] [BIN]
  *
  * BIN is scus-94221.bin in the current directory when not given; the game
  * reads its sectors through PSY-Z's CD, which asks the loader for them. With
@@ -13,13 +14,15 @@
  * loader test's synthetic disc) goes on past it as those data lead, which
  * differs from one machine to another. With --stop-at it stops where the game
  * calls FUNCTION, a function row's name or MODULE.NAME; with --frames once the
- * game has shown N frames; with --tap it taps BUTTONS on the first pad (run.h).
- * The program ends with status 2 when it cannot start (the memory, the disc
- * or an option), 3 on a fault memory.c does not do again or a thread
+ * game has shown N frames; with --tap it taps BUTTONS on the first pad; with
+ * --shot it writes the picture the TV shows where it ends, as PNG (run.h).
+ * The program ends with status 2 when it cannot start (the memory, the disc,
+ * the renderer or an option), 3 on a fault memory.c does not do again or a thread
  * threads.c cannot run, 4 when the game reaches a trap, a function the port
  * has no body for yet or where it stops (port_trap), and 5 at --frames. */
 #include <psyz/cd.h>
 #include <psyz/clock.h>
+#include <psyz/video.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,7 +51,8 @@ static int run_game(void) {
 }
 
 static int usage(const char* program) {
-    fprintf(stderr, "usage: %s [--stop-at-main | --stop-at FUNCTION] [--frames N] [--tap BUTTONS] [BIN]\n", program);
+    fprintf(stderr,
+        "usage: %s [--stop-at-main | --stop-at FUNCTION] [--frames N] [--tap BUTTONS] [--shot FILE] [BIN]\n", program);
     return 2;
 }
 
@@ -71,6 +75,8 @@ int main(int argc, char** argv) {
             }
         } else if (strcmp(argv[arg], "--tap") == 0 && arg + 1 < argc) {
             taps = argv[++arg];
+        } else if (strcmp(argv[arg], "--shot") == 0 && arg + 1 < argc) {
+            port_run_set_shot(argv[++arg]);
         } else if (argv[arg][0] != '-' && !have_bin) {
             bin = argv[arg];
             have_bin = 1;
@@ -89,6 +95,10 @@ int main(int argc, char** argv) {
         return 2;
     }
     port_run_set_frames((unsigned int)frames);
+    if (Psyz_VideoSetHeadless() != 0) {
+        fprintf(stderr, "port: PSY-Z's renderer cannot draw in software\n");
+        return 2;
+    }
     Psyz_ClockSetCounted();
     Psyz_CdSetReadCB(read_disc);
     port_run_start();
@@ -99,5 +109,6 @@ int main(int argc, char** argv) {
 
 void port_trap(const char* call) {
     fprintf(stderr, "port: %s\n", call);
+    port_run_shot();
     exit(4);
 }

@@ -10,9 +10,9 @@ include(${FFT_PORT_SOURCES_FILE})
 list(TRANSFORM FFT_PORT_SOURCES PREPEND "${FFT_ROOT}/")
 list(TRANSFORM FFT_PORT_PENDING PREPEND "${FFT_ROOT}/")
 
-# The port opens no window on Linux yet: SDL3 builds as a console build,
-# without X11 and Wayland, whose libraries the image lacks (as it lacks the
-# sound servers').
+# The port opens no window yet (PSY-Z draws in software, main.c): on Linux
+# SDL3 builds as a console build, without X11 and Wayland, whose libraries
+# the image lacks (as it lacks the sound servers').
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(SDL_UNIX_CONSOLE_BUILD ON CACHE BOOL "" FORCE)
 endif()

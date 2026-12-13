@@ -438,7 +438,7 @@ func (p project) buildPort(config *projectConfig, edition *buildEdition, targets
 		if err := p.testPortLoader(dir, target, jobs); err != nil {
 			return err
 		}
-		if err := p.testPortProgram(dir, target); err != nil {
+		if err := p.testPortProgram(dir, target, p.portTitleReference(config, edition)); err != nil {
 			return err
 		}
 	}

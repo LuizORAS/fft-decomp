@@ -1,8 +1,10 @@
 /* A run's script (run.h): where the program stops, how many frames the game
- * may show and the buttons tapped on the first pad, each frame counted at
- * the game's VSync, on its thread. */
+ * may show, the buttons tapped on the first pad and the picture it writes
+ * where it ends, each frame counted at the game's VSync, on its thread. */
 #include "run.h"
 
+#include <SDL3/SDL_error.h>
+#include <SDL3/SDL_surface.h>
 #include <libetc.h>
 #include <psyz.h>
 #include <stdint.h>
@@ -25,6 +27,7 @@ static unsigned int frame_limit;
 static unsigned int first_frame;
 static unsigned int taps[16];
 static int tap_count;
+static const char* shot_file;
 
 /* Where the game calls the function --stop-at names: its first bytes jump
  * here. */
@@ -76,6 +79,30 @@ int port_run_stop_at(const char* name) {
 
 void port_run_set_frames(unsigned int frames) {
     frame_limit = frames;
+}
+
+void port_run_set_shot(const char* file) {
+    shot_file = file;
+}
+
+void port_run_shot(void) {
+    SDL_Surface* surface;
+    unsigned char* rgb;
+    int width, height;
+    if (!shot_file) {
+        return;
+    }
+    rgb = Psyz_VideoAllocCapturedFrame(&width, &height);
+    if (!rgb) {
+        fprintf(stderr, "port: --shot: PSY-Z gives no picture\n");
+        return;
+    }
+    surface = SDL_CreateSurfaceFrom(width, height, SDL_PIXELFORMAT_RGB24, rgb, width * 3);
+    if (!surface || !SDL_SavePNG(surface, shot_file)) {
+        fprintf(stderr, "port: --shot: %s: %s\n", shot_file, SDL_GetError());
+    }
+    SDL_DestroySurface(surface);
+    free(rgb);
 }
 
 int port_run_tap(const char* buttons) {
@@ -131,6 +158,7 @@ static void on_vsync(void) {
         } else {
             fprintf(stderr, "port: the game shows %u frames, the run's limit (--frames)\n", frame);
         }
+        port_run_shot();
         exit(5);
     }
     if (tap_count) {
