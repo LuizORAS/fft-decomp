@@ -104,7 +104,7 @@ func portLoaderWords(config *projectConfig, resolver symbolResolver, rows map[st
 		}
 		target := config.byID[module]
 		f := target.functionAt(addr + relocation.Offset)
-		if strings.HasPrefix(target.sourceOf(f), psyqLibraryDir) && strings.HasPrefix(holder(relocation.Addr), "g_psyq_") {
+		if source := target.sourceOf(f); strings.HasPrefix(source, psyqLibraryDir) && !portCompilesPsyq(source) && strings.HasPrefix(holder(relocation.Addr), "g_psyq_") {
 			left++
 			continue
 		}

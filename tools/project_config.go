@@ -1131,6 +1131,7 @@ func (p project) validateProjectConfig(config *projectConfig) error {
 	}
 	validateEdits(config, fail)
 	validatePort(config, fail)
+	validatePortPsyqSources(config, fail)
 	validateFixedMarkers(config.Editions, quirks, fail)
 	for _, m := range config.Modules {
 		label := m.path + " " + m.ID

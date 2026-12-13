@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -120,6 +121,31 @@ func TestValidatePort(t *testing.T) {
 	validatePort(config, func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) })
 	if len(problems) != 1 || !strings.Contains(problems[0], "no edition of target/editions.yaml builds PORT") {
 		t.Fatalf("without a port edition: %q", problems)
+	}
+}
+
+func TestValidatePortPsyqSources(t *testing.T) {
+	config := portTestConfig()
+	var problems []string
+	validatePortPsyqSources(config, func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) })
+	if len(problems) != len(portPsyqSources) {
+		t.Fatalf("a configuration without the libraries: %d problems for %d sources", len(problems), len(portPsyqSources))
+	}
+	m := config.Modules[0]
+	for _, compiled := range portPsyqSources {
+		source := psyqLibraryDir + compiled
+		if strings.HasSuffix(compiled, "/") {
+			source += "Gs.c"
+		}
+		m.Functions = append(m.Functions, functionSpec{Addr: 0x80070000 + uint32(len(m.Functions))*4, Size: 4, Name: "psyq_" + filepath.Base(source), Source: source})
+	}
+	problems = nil
+	validatePortPsyqSources(config, func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) })
+	if len(problems) != 0 {
+		t.Fatalf("each source a function's: %q", problems)
+	}
+	if !portCompilesPsyq(psyqLibraryDir+"libgs/GsSortPoly.c") || portCompilesPsyq(psyqLibraryDir+"libgpu/DrawOTag.c") || portCompilesPsyq("src/battle/libgs/x.c") {
+		t.Fatal("portCompilesPsyq")
 	}
 }
 

@@ -107,7 +107,7 @@ func TestPortBinderBindsAsThePS1LinkInRAMTogether(t *testing.T) {
 	}
 }
 
-func TestPortDataLabelsQualifyOnlyWhatMeansSeveralThings(t *testing.T) {
+func TestPortDataLabelsQualifyWhatMeansSeveralThingsOrALibraryTakes(t *testing.T) {
 	bindings := []portBinding{
 		{kind: portData, module: mainModuleID, name: "g_main_value", addr: 0x80010800},
 		{kind: portData, module: "battle", name: "g_main_value", addr: 0x80010800},
@@ -116,10 +116,12 @@ func TestPortDataLabelsQualifyOnlyWhatMeansSeveralThings(t *testing.T) {
 		{kind: portData, module: "event-attack", name: "g_sound_pending", addr: 0x80067800},
 		{kind: portData, module: "battle", name: "g_camera_coord", addr: 0x80067810},
 		{kind: portData, module: "battle", name: "g_camera_coord", addr: 0x80067820},
+		{kind: portData, module: "world", name: "GsDRAWENV", addr: 0x800f0000},
 	}
-	labels := portDataLabels(bindings)
+	labels := portDataLabels(bindings, map[string]bool{"GsDRAWENV": true})
 	for index, want := range []string{"g_main_value", "g_main_value", "battle.g_sound_pending", "world.g_sound_pending",
-		"event_attack.g_sound_pending", "battle.g_camera_coord.80067810", "battle.g_camera_coord.80067820"} {
+		"event_attack.g_sound_pending", "battle.g_camera_coord.80067810", "battle.g_camera_coord.80067820",
+		"world.GsDRAWENV"} {
 		if got := labels[bindings[index]]; got != want {
 			t.Fatalf("label of %+v: %s, want %s", bindings[index], got, want)
 		}

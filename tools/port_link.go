@@ -8,10 +8,11 @@
 // (qualifiedName) and a global with several addresses the module whose row
 // gives the address, and the address too where one module gives two; every
 // other name stays the source's, save MAIN's main (main.main: main is the
-// port's). Each global is its PS1 address, which the link defines
+// port's) and a Psy-Q function the port compiles (portPsyqSources), which
+// takes its module's, apart from PSY-Z's and the system's. Each global is its PS1 address, which the link defines
 // (link/globals.ld), and a function a module names in a module never in RAM
 // with it binds to a trap that stops the game when called (link/traps.c). A
-// Psy-Q function binds to PSY-Z's of that name, to the one PSY-Z gives
+// Psy-Q function the port does not compile binds to PSY-Z's of that name, to the one PSY-Z gives
 // under a name of its own, or to the system's C library's where PSY-Z leaves
 // it to it; a function the port has no body for yet binds to a stop that
 // names it (link/traps.c). Each copy's code goes into one section between
@@ -23,6 +24,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"debug/elf"
 	"debug/pe"
 	"encoding/binary"
@@ -67,15 +69,20 @@ type portBinder struct {
 	modules  map[string][]string            // each function name's modules
 	starts   map[string]map[uint32]string   // each module's functions by address
 	own      map[string]map[uint32][]string // each module's own rows and imports by address
+	psyq     map[string]bool                // the qualified names of the Psy-Q functions the port compiles
 }
 
 func newPortBinder(config *projectConfig) *portBinder {
 	binder := &portBinder{config: config, resolver: newSymbolResolver(config),
-		modules: map[string][]string{}, starts: map[string]map[uint32]string{}, own: map[string]map[uint32][]string{}}
+		modules: map[string][]string{}, starts: map[string]map[uint32]string{}, own: map[string]map[uint32][]string{},
+		psyq: map[string]bool{}}
 	for _, m := range config.Modules {
 		starts, own := map[uint32]string{}, map[uint32][]string{}
-		for _, f := range m.Functions {
+		for index, f := range m.Functions {
 			binder.modules[f.Name] = append(binder.modules[f.Name], m.ID)
+			if portCompilesPsyq(m.sourceOf(&m.Functions[index])) {
+				binder.psyq[qualifiedName(m.ID, f.Name)] = true
+			}
 			starts[f.Addr] = f.Name
 			own[f.Addr] = append(own[f.Addr], f.Name)
 		}
@@ -93,9 +100,11 @@ func newPortBinder(config *projectConfig) *portBinder {
 // nativeName is a function row's name in the port: its own when no other
 // module has a function of that name, its module's qualified one otherwise.
 // MAIN's main, which the PS1's start-up calls, is main.main: main is the
-// port's (src/port/main.c), which calls it.
+// port's (src/port/main.c), which calls it. A Psy-Q function the port
+// compiles takes its module's name too (main.SetPolyF3): PSY-Z, or the
+// system's C library, gives one of its name.
 func (binder *portBinder) nativeName(module, name string) string {
-	if len(binder.modules[name]) == 1 && name != "main" {
+	if len(binder.modules[name]) == 1 && name != "main" && !binder.psyq[qualifiedName(module, name)] {
 		return name
 	}
 	return qualifiedName(module, name)
@@ -203,9 +212,12 @@ func (binder *portBinder) at(m *moduleSpec, addr uint32) portBinding {
 }
 
 // portDataLabels names each global the port's code binds: its own name when
-// the name has one address, else the qualified name of the module that gives
-// it, with the address appended where that module gives two.
-func portDataLabels(bindings []portBinding) map[portBinding]string {
+// the name has one address and no library of the program (taken) defines it,
+// else the qualified name of the module that gives it, with the address
+// appended where that module gives two. A Psy-Q library the port compiles
+// keeps its globals at their PS1 addresses apart from PSY-Z's of the same
+// names (GsDRAWENV).
+func portDataLabels(bindings []portBinding, taken map[string]bool) map[portBinding]string {
 	addresses := map[string]map[uint32]bool{}
 	byModule := map[string]map[uint32]bool{}
 	for _, binding := range bindings {
@@ -223,7 +235,7 @@ func portDataLabels(bindings []portBinding) map[portBinding]string {
 	for _, binding := range bindings {
 		qualified := qualifiedName(binding.module, binding.name)
 		switch {
-		case len(addresses[binding.name]) == 1:
+		case len(addresses[binding.name]) == 1 && !taken[binding.name]:
 			labels[binding] = binding.name
 		case len(byModule[qualified]) == 1:
 			labels[binding] = qualified
@@ -427,8 +439,9 @@ var portPSYZNames = map[string]string{
 }
 
 // portSystemC are the Psy-Q functions of the C library that PSY-Z leaves to
-// the system's, the same functions.
-var portSystemC = []string{"memcpy", "memmove", "memset", "strcat", "strcmp", "strcpy", "strlen", "sprintf"}
+// the system's, the same functions: printf is the BIOS's, which prints on its
+// debug console, the system's on the program's output.
+var portSystemC = []string{"memcpy", "memmove", "memset", "strcat", "strcmp", "strcpy", "strlen", "sprintf", "printf"}
 
 // psyqBinding is what a call to the Psy-Q function name binds to, and how:
 // PSY-Z's function of that name, the one PSY-Z gives under a name of its
@@ -614,7 +627,9 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 		}
 		bound[index] = bindings
 	}
-	labels := portDataLabels(data)
+	taken := maps.Clone(psyz)
+	maps.Copy(taken, sdl)
+	labels := portDataLabels(data, taken)
 	defined := map[string]string{}
 	define := func(name, by string) {
 		if previous, ok := defined[name]; ok && previous != by {
@@ -633,8 +648,10 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 			link.qualified++
 		}
 		link.functions = append(link.functions, native)
-		if row.f.Twin != "" || replaces[row.source] {
-			link.twins = append(link.twins, portTwin{row.module, row.f, native, filepath.Join(dir, "rows", row.module.ID, row.f.Name+".o")})
+		twin := -1
+		if row.f.Twin != "" || replaces[row.source] || portCompilesPsyq(row.source) {
+			twin = len(link.twins)
+			link.twins = append(link.twins, portTwin{row.module, row.f, native, filepath.Join(dir, "rows", row.module.ID, row.f.Name+".o"), nil})
 		}
 		by := row.module.ID + " " + row.f.Name
 		renames := map[string]string{}
@@ -656,7 +673,7 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 				callee := config.byID[binding.module].function(binding.name)
 				kind := ""
 				switch source := config.byID[binding.module].sourceOf(callee); {
-				case strings.HasPrefix(source, psyqLibraryDir):
+				case strings.HasPrefix(source, psyqLibraryDir) && !portCompilesPsyq(source):
 					bound, way := psyqBinding(binding.name, psyz)
 					switch way {
 					case "":
@@ -690,9 +707,16 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 				link.traps[target] = fmt.Sprintf("%s calls %s, a function of %s, which is never in RAM with it (QUIRKS.md)",
 					row.module.ID, binding.name, binding.module)
 			}
+			if twin >= 0 && binding.kind == portFunction {
+				link.twins[twin].calls = append(link.twins[twin].calls, portCall{binding.module, binding.name,
+					config.byID[binding.module].function(binding.name).Addr, target})
+			}
 			if target != name {
 				renames[name] = target
 			}
+		}
+		if twin >= 0 {
+			slices.SortFunc(link.twins[twin].calls, func(a, b portCall) int { return cmp.Compare(a.addr, b.addr) })
 		}
 		copies[index] = portObjectCopy{
 			object:   objects[row.source],

@@ -27,6 +27,10 @@ const portProgramName = "fft_port"
 // main.
 const portGameStarts = "port: the game's main starts"
 
+// portStopsAtMain is the line the program stops with in place of
+// portGameStarts when it is given --stop-at-main.
+const portStopsAtMain = "port: the game reaches its main, where --stop-at-main stops it"
+
 // checkPortProgram checks the program of dir. The PS1's RAM must not be
 // executable, which it is in a 32-bit Linux program that does not mark its
 // stack (the kernel then lets it run all its readable memory, as older
@@ -167,46 +171,63 @@ func readPEPortProgram(path string) (map[string]uint32, string, error) {
 }
 
 // testPortProgram runs the program of dir where the host runs target's
-// programs: over the synthetic disc the loader's test wrote, and over the
-// player's disc (scus-94221.bin at the repository's root) when it is there.
-// Each run must reach the game's main and then stop where the port says
-// (status 4: a trap, or a function without a body yet).
+// programs: over the synthetic disc the loader's test wrote, whose data are
+// not the game's, where it must stop at the game's main (--stop-at-main), and
+// over the player's disc (scus-94221.bin at the repository's root) when it is
+// there, where it must reach the game's main and then stop where the port
+// says (a trap, a function without a body yet, or the game's first read of
+// the disc, which the port does not give yet). Each stop is status 4.
 func (p project) testPortProgram(dir, target string) error {
 	program := filepath.Join(dir, portProgramName)
 	if !portRunsHere(target) {
 		fmt.Printf("port %s: the program built (%s.exe), to run on its system\n", target, p.relative(program))
 		return nil
 	}
-	runs := []struct{ name, disc, out string }{
-		{"the synthetic disc", filepath.Join(dir, "test", "loader_synthetic.bin"), program + ".synthetic.out"},
+	type programRun struct {
+		name, out, reach string
+		args             []string
 	}
+	runs := []programRun{{"the synthetic disc", program + ".synthetic.out", portStopsAtMain,
+		[]string{"--stop-at-main", filepath.Join(dir, "test", "loader_synthetic.bin")}}}
 	bin := filepath.Join(p.root, targetInput)
 	_, binErr := os.Stat(bin)
 	if binErr == nil {
-		runs = append(runs, struct{ name, disc, out string }{targetInput, bin, program + ".out"})
+		runs = append(runs, programRun{targetInput, program + ".out", portGameStarts, []string{bin}})
 	}
 	for _, run := range runs {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		output, err := exec.CommandContext(ctx, program, run.disc).CombinedOutput()
+		output, err := exec.CommandContext(ctx, program, run.args...).CombinedOutput()
 		cancel()
 		if writeErr := os.WriteFile(run.out, output, 0o644); writeErr != nil {
 			return writeErr
 		}
 		lines := strings.Split(strings.TrimRight(string(output), "\n"), "\n")
-		started := slices.Index(lines, portGameStarts)
+		reached := slices.Index(lines, run.reach)
+		// port_trap's line, the last of the port's: what the game printed
+		// itself comes out of its buffer at the exit, after it.
+		stop := -1
+		for i := len(lines) - 1; i >= reached && reached >= 0; i-- {
+			if strings.HasPrefix(lines[i], "port: ") {
+				stop = i
+				break
+			}
+		}
 		var exit *exec.ExitError
-		if !errors.As(err, &exit) || exit.ExitCode() != 4 || started < 0 || started == len(lines)-1 {
-			return fmt.Errorf("port %s: the program over %s did not reach the game's main and stop with status 4 where the port says (%s): %v",
-				target, run.name, p.relative(run.out), err)
+		if !errors.As(err, &exit) || exit.ExitCode() != 4 || stop < 0 || lines[stop] == portGameStarts {
+			return fmt.Errorf("port %s: the program over %s did not reach \"%s\" and stop with status 4 where the port says (%s): %v",
+				target, run.name, strings.TrimPrefix(run.reach, "port: "), p.relative(run.out), err)
 		}
 		words := ""
-		for _, line := range lines[:started] {
+		for _, line := range lines[:reached] {
 			if strings.Contains(line, " function words: ") {
 				words = strings.TrimPrefix(line, "port: ") + "; "
 			}
 		}
-		fmt.Printf("port %s: the program over %s: %sthe game's main starts, then %s\n",
-			target, run.name, words, strings.TrimPrefix(lines[len(lines)-1], "port: "))
+		then := strings.TrimPrefix(lines[stop], "port: ")
+		if stop > reached {
+			then = strings.TrimPrefix(run.reach, "port: ") + ", then " + then
+		}
+		fmt.Printf("port %s: the program over %s: %s%s\n", target, run.name, words, then)
 	}
 	if binErr != nil {
 		fmt.Printf("port %s: the program: no %s at the repository's root, so the synthetic disc alone\n", target, targetInput)

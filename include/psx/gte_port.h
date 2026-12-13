@@ -46,7 +46,8 @@ void Psyz_GteCommand(u32 command);
         Psyz_GteDataWrite(PSYQ_GTE_DATA_SZ3, r2))
 #define gte_ldsz4(r0, r1, r2, r3) (Psyz_GteDataWrite(PSYQ_GTE_DATA_SZ0, r0), gte_ldsz3(r1, r2, r3))
 
-/* MVMVA: rotate V0 by the rotation matrix and add the translation vector. */
+/* MVMVA: rotate V0 by the rotation matrix, and add the translation vector. */
+#define gte_rtv0()   Psyz_GteCommand(0x486012)
 #define gte_rtv0tr() Psyz_GteCommand(0x480012)
 /* RTPS and RTPT: perspective-transform V0, or V0, V1 and V2. */
 #define gte_rtps() Psyz_GteCommand(0x180001)

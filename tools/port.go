@@ -35,11 +35,56 @@ const (
 	// target in its cmake/.
 	portCMakeDir = "src/port"
 	// psyqLibraryDir holds the Psy-Q libraries. PSY-Z gives the port their
-	// interface, so the port compiles none of them.
+	// interface, and the port compiles only those portPsyqSources names.
 	psyqLibraryDir = "src/lib/psyq/"
 	psyzCMakeFile  = "external/psyz/psyz/CMakeLists.txt"
 	sdlCMakeFile   = "external/psyz/external/SDL/CMakeLists.txt"
 )
+
+// portPsyqSources are the sources of the Psy-Q libraries (psyqLibraryDir) that
+// the port compiles, our byte-exact C, where PSY-Z's would do otherwise: the
+// functions that compute or fill memory, whose state lies in the PS1's RAM at
+// its addresses, as the game's code expects, and that reach the hardware
+// through PSY-Z's functions. PSY-Z gives the rest: what works the hardware,
+// the BIOS or the system. A path that ends in / is a whole library.
+var portPsyqSources = []string{
+	// LIBGS whole: its state, and the primitives it links into the game's
+	// lists, lie in the PS1's RAM; it draws through PSY-Z's LIBGPU.
+	"libgs/",
+	// LIBGPU's primitives, filled as the game's version of the library fills
+	// them (PSY-Z's SetDrawMove takes other arguments).
+	"libgpu/AddPrim.c", "libgpu/AddPrims.c", "libgpu/GetClut.c", "libgpu/GetTPage.c", "libgpu/SetBlockFill.c", "libgpu/SetDefDispEnv.c",
+	"libgpu/SetDrawMove.c", "libgpu/SetLineF2.c", "libgpu/SetLineF3.c", "libgpu/SetLineF4.c", "libgpu/SetLineG2.c",
+	"libgpu/SetLineG3.c", "libgpu/SetLineG4.c", "libgpu/SetPolyF3.c", "libgpu/SetPolyF4.c", "libgpu/SetPolyFT3.c",
+	"libgpu/SetPolyFT4.c", "libgpu/SetPolyG3.c", "libgpu/SetPolyG4.c", "libgpu/SetPolyGT3.c", "libgpu/SetPolyGT4.c",
+	"libgpu/SetSemiTrans.c", "libgpu/SetShadeTex.c", "libgpu/SetSprt.c", "libgpu/SetSprt16.c", "libgpu/SetSprt8.c",
+	"libgpu/SetTile.c", "libgpu/SetTile1.c", "libgpu/SetTile16.c", "libgpu/SetTile8.c",
+	// The debug font: its state and the sprites FntFlush links into a list
+	// lie in the PS1's RAM, and FntLoad reads the CLUT row
+	// main_gfx_load_efc_fnt writes into its code (QUIRKS.md).
+	"libgpu/FntFlush.c", "libgpu/FntLoad.c", "libgpu/FntOpen.c", "libgpu/FntPrint.c", "libgpu/SetDumpFnt.c",
+	// LIBGTE's arithmetic, on the PS1's tables.
+	"libgte/Lzc.c", "libgte/MulMatrix0.c", "libgte/MulMatrix2.c", "libgte/RotTransSV.c", "libgte/ScaleMatrixL.c",
+	"libgte/csqrt.c", "libgte/psyq_gte_csqrt_kernel.c", "libgte/ratan2.c", "libgte/rcos.c", "libgte/rsin.c",
+	"libgte/sin_1.c",
+	// The C library's copies, which the system's lacks on Windows.
+	"libapi/bcopy.c", "libapi/bzero.c",
+}
+
+// portCompilesPsyq reports whether the port compiles source, a Psy-Q
+// library's (portPsyqSources).
+func portCompilesPsyq(source string) bool {
+	rest, ok := strings.CutPrefix(source, psyqLibraryDir)
+	if !ok {
+		return false
+	}
+	for _, compiled := range portPsyqSources {
+		if rest == compiled || strings.HasSuffix(compiled, "/") && strings.HasPrefix(rest, compiled) {
+			return true
+		}
+	}
+	return false
+}
 
 // skipPortPlatform answers a walk of the sources for src/port/, the port's
 // own platform code, which only its CMake project compiles: the checks of
@@ -130,11 +175,12 @@ func (config *projectConfig) portEdition(name string) *buildEdition {
 
 // portSourceOf is the C source the port compiles for a function: its own, or
 // its C twin when it is a routine in assembly; "" when the port compiles
-// none, for a Psy-Q library's and for a routine without its twin yet.
+// none, for a Psy-Q library's that PSY-Z gives (portPsyqSources) and for a
+// routine without its twin yet.
 func (m *moduleSpec) portSourceOf(f *functionSpec) string {
 	source := m.sourceOf(f)
 	switch {
-	case strings.HasPrefix(source, psyqLibraryDir):
+	case strings.HasPrefix(source, psyqLibraryDir) && !portCompilesPsyq(source):
 		return ""
 	case f.Asm != "":
 		return f.Twin
@@ -164,6 +210,35 @@ func (config *projectConfig) portSources() []string {
 	return sources
 }
 
+// validatePortPsyqSources checks, when an edition builds PORT over a
+// configuration that holds the Psy-Q libraries, that each of portPsyqSources
+// is a function's C source, or a library's directory that holds one.
+func validatePortPsyqSources(config *projectConfig, fail func(string, ...any)) {
+	libraries := false
+	found := map[string]bool{}
+	for _, m := range config.Modules {
+		for index := range m.Functions {
+			source := m.sourceOf(&m.Functions[index])
+			if !strings.HasPrefix(source, psyqLibraryDir) || filepath.Ext(source) != ".c" {
+				continue
+			}
+			libraries = true
+			rest := strings.TrimPrefix(source, psyqLibraryDir)
+			for _, compiled := range portPsyqSources {
+				found[compiled] = found[compiled] || rest == compiled || strings.HasSuffix(compiled, "/") && strings.HasPrefix(rest, compiled)
+			}
+		}
+	}
+	if !libraries || !config.buildsPort() {
+		return
+	}
+	for _, compiled := range portPsyqSources {
+		if !found[compiled] {
+			fail("tools/port.go: portPsyqSources names %s%s, which is no function's C source", psyqLibraryDir, compiled)
+		}
+	}
+}
+
 // validatePort checks target/port.yaml: that an edition builds PORT, and
 // that each source it lists is one the port compiles, listed once, with the
 // reason.
@@ -183,7 +258,7 @@ func validatePort(config *projectConfig, fail func(string, ...any)) {
 		where := portPath + ": " + item.Source
 		switch {
 		case !sources[item.Source]:
-			fail("%s is no source the port compiles: a function's C source outside %s", where, psyqLibraryDir)
+			fail("%s is no source the port compiles: a function's C source, outside the libraries of %s save portPsyqSources", where, psyqLibraryDir)
 		case seen[item.Source]:
 			fail("%s appears twice", where)
 		case strings.TrimSpace(item.Why) == "":

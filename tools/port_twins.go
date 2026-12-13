@@ -22,14 +22,25 @@ import (
 )
 
 // portTwin is a function row that is assembly on the PS1, or C that holds
-// some, and that the port runs in C: a routine with a C twin, or a C source
-// with the port's code beside its assembly (portReplacesAssembly). native is
-// its name in the port and object its copy's object.
+// some, or a Psy-Q library's C that the port compiles, and that the port runs
+// in C: a routine with a C twin, a C source with the port's code beside its
+// assembly (portReplacesAssembly), or one of portPsyqSources. native is its
+// name in the port, object its copy's object and calls the functions its copy
+// binds.
 type portTwin struct {
 	module *moduleSpec
 	f      *functionSpec
 	native string
 	object string
+	calls  []portCall
+}
+
+// portCall is a function a twin's copy binds: the row of module and name, at
+// addr on the PS1, and target, the symbol the copy calls it by.
+type portCall struct {
+	module, name string
+	addr         uint32
+	target       string
 }
 
 // portReplacesAssembly tells whether a C source holds assembly and the
@@ -39,20 +50,46 @@ func portReplacesAssembly(source []byte) bool {
 }
 
 // portRoutine is what the twin test compares: the words of a routine at addr
-// on the PS1 and the port's function of that name.
+// on the PS1 and the port's function of that name, what the routine calls,
+// and its constant data (a switch's table), rodata at rodataAddr.
 type portRoutine struct {
-	name string
-	addr uint32
-	text []byte
+	name       string
+	addr       uint32
+	text       []byte
+	calls      []portRoutineCall
+	rodataAddr uint32
+	rodata     []byte
+}
+
+// portRoutineCall is a function a routine calls, at addr on the PS1 and
+// named name in the port: another routine of the test (its index), or, when
+// routine is -1, the port's function, which both sides of the test call.
+type portRoutineCall struct {
+	addr    uint32
+	routine int
+	name    string
 }
 
 // portTwinCode is twin_code.h: for each routine its words, the port's
-// function and one entry of the table routines.
+// function, what it calls and one entry of the table routines.
 func portTwinCode(prefix string, routines []portRoutine) []byte {
 	var out bytes.Buffer
 	out.WriteString("/* Written by make build EDITION=port: the words of each routine as the PS1\n" +
-		" * runs it, at its address, and the port's C for it, which\n" +
-		" * src/port/test/twin_test.c compares. */\n")
+		" * runs it, at its address, the port's C for it, which\n" +
+		" * src/port/test/twin_test.c compares, what each calls and its constant\n" +
+		" * data. */\n")
+	outside := map[string]int{}
+	for _, routine := range routines {
+		for _, call := range routine.calls {
+			if _, ok := outside[call.name]; call.routine < 0 && !ok {
+				outside[call.name] = len(outside)
+				fmt.Fprintf(&out, "\nuint32_t outside_%d() __asm__(%s);", outside[call.name], cStringLiteral(prefix+call.name))
+			}
+		}
+	}
+	if len(outside) > 0 {
+		out.WriteString("\n")
+	}
 	for index, routine := range routines {
 		fmt.Fprintf(&out, "\nuint32_t twin_%d(uint32_t, uint32_t, uint32_t, uint32_t) __asm__(%s);\n", index, cStringLiteral(prefix+routine.name))
 		fmt.Fprintf(&out, "static const uint32_t words_%d[] = {", index)
@@ -64,11 +101,40 @@ func portTwinCode(prefix string, routines []portRoutine) []byte {
 			fmt.Fprintf(&out, "%s0x%08x,", separator, binary.LittleEndian.Uint32(routine.text[offset:]))
 		}
 		fmt.Fprintf(&out, "\n};\nstatic uint32_t hits_%d[%d];\n", index, len(routine.text)/4)
+		if len(routine.rodata) > 0 {
+			fmt.Fprintf(&out, "static const uint8_t rodata_%d[] = {", index)
+			for offset, b := range routine.rodata {
+				separator := " "
+				if offset%16 == 0 {
+					separator = "\n    "
+				}
+				fmt.Fprintf(&out, "%s0x%02x,", separator, b)
+			}
+			out.WriteString("\n};\n")
+		}
+		if len(routine.calls) > 0 {
+			fmt.Fprintf(&out, "static const callee_t calls_%d[] = {\n", index)
+			for _, call := range routine.calls {
+				native := "NULL"
+				if call.routine < 0 {
+					native = fmt.Sprintf("(native_t)outside_%d", outside[call.name])
+				}
+				fmt.Fprintf(&out, "    {0x%08x, %d, %s, %s},\n", call.addr, call.routine, native, cStringLiteral(call.name))
+			}
+			out.WriteString("};\n")
+		}
 	}
 	fmt.Fprintf(&out, "\nstatic routine_t routines[%d] = {\n", len(routines))
 	for index, routine := range routines {
-		fmt.Fprintf(&out, "    {%s, twin_%d, 0x%08x, %d, words_%d, hits_%d},\n",
-			cStringLiteral(routine.name), index, routine.addr, len(routine.text)/4, index, index)
+		calls, rodata := "NULL, 0", "0, NULL, 0"
+		if len(routine.calls) > 0 {
+			calls = fmt.Sprintf("calls_%d, %d", index, len(routine.calls))
+		}
+		if len(routine.rodata) > 0 {
+			rodata = fmt.Sprintf("0x%08x, rodata_%d, %d", routine.rodataAddr, index, len(routine.rodata))
+		}
+		fmt.Fprintf(&out, "    {%s, twin_%d, 0x%08x, %d, words_%d, hits_%d, %s, %s},\n",
+			cStringLiteral(routine.name), index, routine.addr, len(routine.text)/4, index, index, calls, rodata)
 	}
 	out.WriteString("};\n")
 	return out.Bytes()
@@ -109,7 +175,7 @@ func (p project) portGTEOperations() ([]portRoutine, error) {
 	var operations []portRoutine
 	for _, symbol := range symbols {
 		if elf.ST_TYPE(symbol.Info) == elf.STT_FUNC {
-			operations = append(operations, portRoutine{symbol.Name, gteOperationsAddr + uint32(symbol.Value), text[symbol.Value : symbol.Value+symbol.Size]})
+			operations = append(operations, portRoutine{name: symbol.Name, addr: gteOperationsAddr + uint32(symbol.Value), text: text[symbol.Value : symbol.Value+symbol.Size]})
 		}
 	}
 	if len(operations) == 0 {
@@ -124,6 +190,10 @@ func (p project) portGTEOperations() ([]portRoutine, error) {
 func (p project) testPortTwins(config *projectConfig, dir, target string, link *portLink, jobs int) error {
 	resolver := newSymbolResolver(config)
 	routines := make([]portRoutine, 0, len(link.twins))
+	index := map[string]int{}
+	for i, twin := range link.twins {
+		index[qualifiedName(twin.module.ID, twin.f.Name)] = i
+	}
 	for _, twin := range link.twins {
 		sections, err := p.compileFunction(resolver, twin.module, twin.f, filepath.Join(p.workDir("twins"), twin.module.ID))
 		if err != nil {
@@ -133,7 +203,19 @@ func (p project) testPortTwins(config *projectConfig, dir, target string, link *
 		if len(text) != twin.f.Size || shortHash(text) != twin.f.Hash {
 			return fmt.Errorf("%s %s does not build to the original routine: make check MODULE=%s", twin.module.ID, twin.f.Name, twin.module.ID)
 		}
-		routines = append(routines, portRoutine{twin.native, twin.f.Addr, text})
+		var calls []portRoutineCall
+		for _, call := range twin.calls {
+			routine, ok := index[qualifiedName(call.module, call.name)]
+			if !ok {
+				routine = -1
+			}
+			calls = append(calls, portRoutineCall{call.addr, routine, call.target})
+		}
+		routine := portRoutine{name: twin.native, addr: twin.f.Addr, text: text, calls: calls}
+		if len(twin.f.Rodata) == 1 {
+			routine.rodataAddr, routine.rodata = twin.f.Rodata[0].Addr, sections[".rodata"]
+		}
+		routines = append(routines, routine)
 	}
 	operations, err := p.portGTEOperations()
 	if err != nil {

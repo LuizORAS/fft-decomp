@@ -1,14 +1,18 @@
 /* The test of the port's C of what the PS1 runs in assembly: the C twins of
  * the routines, the C under PORT of the C functions that hold assembly, and
- * the GTE operations (gte_operations.c). The words of each (twin_code.h,
- * which make build EDITION=port writes from the PS1's build) run through a
- * small interpreter of the R3000, then the port's code runs, over the same
- * RAM, GTE and arguments, drawn at random. The RAM, the GTE's registers and
- * the result must agree, and every instruction of a routine must have run.
- * The interpreter also stops on what the PS1 would not do as written: a
- * register read in the delay slot of its load, an unaligned access, an add
- * that traps, a callee-saved register not restored. The GTE is PSY-Z's on
- * both sides.
+ * the GTE operations (gte_operations.c); and of the C of the Psy-Q libraries
+ * the port compiles. The words of each (twin_code.h, which make build
+ * EDITION=port writes from the PS1's build) run through a small interpreter
+ * of the R3000, then the port's code runs, over the same RAM, GTE and
+ * arguments, drawn at random. A call to another routine of the test runs its
+ * words, a call to the port's function runs that on both sides, and a call
+ * that needs the GPU or the console is recorded (--wrap), the same on both.
+ * The RAM, the GTE's registers, the result and the recorded calls must agree,
+ * and every instruction of a routine must have run, but a division's traps
+ * and what unreachable lists. The interpreter also stops on what the PS1
+ * would not do as written: a register read in the delay slot of its load, an
+ * unaligned access, an add that traps, a callee-saved register not restored.
+ * The GTE is PSY-Z's on both sides.
  *
  * The thread switches run as the game's threads do (threads.c): at each one
  * the routine's words say which thread goes on, and that one must, with its
@@ -18,6 +22,12 @@
  *
  * SCALE multiplies the runs. The last line starts "twin test: passed" when
  * all agree; the status is 1 when something differs. */
+
+/* On Windows, mingw's stdio.h gives a C99 program a printf of its own, inside
+ * this object, where the words' calls to printf (twin_code.h) would bind past
+ * the link's --wrap; the C library's printf goes through it. */
+#define __USE_MINGW_ANSI_STDIO 0
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,8 +38,24 @@
 #include "program.h"
 #include "threads.h"
 
-/* One routine: the port's C for it, its address, its words and how many times each
- * ran. */
+/* A function of the port that takes up to twelve words, four in registers on
+ * the PS1 and the rest on its stack. */
+typedef uint32_t (*native_t)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
+    uint32_t, uint32_t, uint32_t);
+
+/* A function a routine calls, at its address on the PS1: another routine of
+ * the table (its index), or, when routine is -1, the port's function, which
+ * both sides call. */
+typedef struct callee {
+    uint32_t address;
+    int routine;
+    native_t native;
+    const char* name;
+} callee_t;
+
+/* One routine: the port's C for it, its address, its words, how many times
+ * each ran, what it calls and its constant data, which its words read in the
+ * RAM. */
 typedef struct routine {
     const char* name;
     uint32_t (*twin)(uint32_t, uint32_t, uint32_t, uint32_t);
@@ -37,6 +63,11 @@ typedef struct routine {
     uint32_t count;
     const uint32_t* words;
     uint32_t* hits;
+    const callee_t* calls;
+    uint32_t call_count;
+    uint32_t rodata_address;
+    const uint8_t* rodata;
+    uint32_t rodata_bytes;
 } routine_t;
 
 #include "twin_code.h"
@@ -53,10 +84,13 @@ void Psyz_GteCommand(unsigned command);
 #define RAM     ((uint8_t*)RAM_ADDR)
 #define RAM_END (RAM_ADDR + RAM_BYTES)
 /* Where the tests put their data, clear of the globals they set, and the
- * interpreter's stack, of which a routine uses STACK_BYTES. */
-#define ARENA       0x80180000u
-#define STACK       0x801f8000u
-#define STACK_BYTES 64u
+ * interpreter's stack, of which a routine uses STACK_BYTES, with the words of
+ * its caller's frame above it: the four its arguments in registers may be
+ * stored to, and eight more arguments. */
+#define ARENA          0x80180000u
+#define STACK          0x801f8000u
+#define STACK_BYTES    1024u
+#define ARGUMENT_BYTES 48u
 /* A return address no routine can jump to by itself. */
 #define RETURN 0xdead0000u
 
@@ -102,12 +136,16 @@ static uint32_t reg[32], hi, lo;
 /* The registers the routine starts with, random but for its arguments. */
 static uint32_t entered[32];
 static const char* running;
+/* The side of a comparison that runs, whose calls the test records (below):
+ * 0 the PS1's words, 1 the port's C, -1 none. */
+static int recording = -1;
 /* What a routine calls, at address: it leaves its result in reg[2]. */
 static void (*called)(uint32_t address);
 /* Whether the routine goes on as another thread, with its registers. */
 static int switches;
 
 static void stops(const char* what, uint32_t pc) {
+    recording = -1;
     printf("twin test: %s: %s at 0x%08x\n", running, what, pc);
     exit(1);
 }
@@ -130,11 +168,36 @@ static uint32_t added(int32_t a, int32_t b, uint32_t pc) {
     return sum;
 }
 
-/* Runs routine's words with four arguments; returns $v0. */
+/* What routine calls at address, or NULL. */
+static const callee_t* callee_at(const routine_t* routine, uint32_t address) {
+    uint32_t i;
+    for (i = 0; i < routine->call_count; i++) {
+        if (routine->calls[i].address == address) {
+            return &routine->calls[i];
+        }
+    }
+    return NULL;
+}
+
+/* Calls the port's function a routine calls, with its four arguments in
+ * registers and eight from its stack. */
+static uint32_t call_native(const callee_t* callee, uint32_t pc) {
+    const uint32_t* stack = at(reg[29] + 16, 4, pc);
+    return callee->native(
+        reg[4], reg[5], reg[6], reg[7], stack[0], stack[1], stack[2], stack[3], stack[4], stack[5], stack[6], stack[7]);
+}
+
+enum { CALLS_DEEP = 8 };
+
+/* Runs routine's words with four arguments; returns $v0. A call to another
+ * routine of the table runs that one's words, and a call to the port's
+ * function, that function, unless a hook takes the calls (called). */
 static uint32_t interpret(routine_t* routine, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
     uint32_t pc = routine->address, next = pc + 4;
     uint32_t loaded = 0; /* the register the previous instruction loads */
-    int i;
+    routine_t* callers[CALLS_DEEP];
+    uint32_t returns[CALLS_DEEP];
+    int i, depth = 0;
 
     running = routine->name;
     for (i = 1; i < 32; i++) {
@@ -143,17 +206,36 @@ static uint32_t interpret(routine_t* routine, uint32_t a0, uint32_t a1, uint32_t
     reg[0] = 0, reg[4] = a0, reg[5] = a1, reg[6] = a2, reg[7] = a3, reg[29] = STACK, reg[31] = RETURN;
     memcpy(entered, reg, sizeof entered);
     while (pc != RETURN) {
-        uint32_t index = (pc - routine->address) / 4, word, op, rs, rt, rd, shift, function, target = next + 4;
+        uint32_t index, word, op, rs, rt, rd, shift, function, target = next + 4;
         uint32_t previous = loaded;
         int reads_rs = 1, reads_rt = 0;
         int32_t immediate;
         int64_t product;
 
-        if (pc < routine->address || index >= routine->count) {
-            if (called == NULL) {
+        if (pc < routine->address || pc - routine->address >= routine->count * 4) {
+            const callee_t* callee;
+            if (depth > 0 && pc == returns[depth - 1]) {
+                routine = callers[--depth];
+                running = routine->name;
+                continue;
+            }
+            callee = called == NULL ? callee_at(routine, pc) : NULL;
+            if (callee != NULL && callee->routine >= 0) {
+                if (depth == CALLS_DEEP) {
+                    stops("calls nested too deep", pc);
+                }
+                callers[depth] = routine, returns[depth++] = reg[31];
+                routine = &routines[callee->routine];
+                running = routine->name;
+                continue;
+            }
+            if (callee != NULL) {
+                reg[2] = call_native(callee, pc);
+            } else if (called != NULL) {
+                called(pc);
+            } else {
                 stops("a jump out of the routine", pc);
             }
-            called(pc);
             /* What a call may change. */
             for (i = 1; i < 26; i++) {
                 if (i != 2 && (i < 16 || i > 23)) {
@@ -164,6 +246,7 @@ static uint32_t interpret(routine_t* routine, uint32_t a0, uint32_t a1, uint32_t
             next = pc + 4;
             continue;
         }
+        index = (pc - routine->address) / 4;
         word = routine->words[index];
         routine->hits[index]++;
         op = word >> 26, rs = word >> 21 & 31, rt = word >> 16 & 31, rd = word >> 11 & 31, shift = word >> 6 & 31;
@@ -205,6 +288,9 @@ static uint32_t interpret(routine_t* routine, uint32_t a0, uint32_t a1, uint32_t
             case 6: /* srlv */
                 reg[rd] = reg[rt] >> (reg[rs] & 31);
                 break;
+            case 7: /* srav */
+                reg[rd] = (int32_t)reg[rt] >> (reg[rs] & 31);
+                break;
             case 8: /* jr */
                 target = reg[rs];
                 break;
@@ -225,6 +311,22 @@ static uint32_t interpret(routine_t* routine, uint32_t a0, uint32_t a1, uint32_t
             case 25: /* multu */
                 product = (uint64_t)reg[rs] * reg[rt];
                 lo = product, hi = (uint64_t)product >> 32;
+                break;
+            case 26: /* div, which gives the R3000's numbers by zero and past the range */
+                if (reg[rt] == 0) {
+                    lo = (int32_t)reg[rs] < 0 ? 1 : 0xffffffffu, hi = reg[rs];
+                } else if (reg[rs] == 0x80000000u && reg[rt] == 0xffffffffu) {
+                    lo = 0x80000000u, hi = 0;
+                } else {
+                    lo = (int32_t)reg[rs] / (int32_t)reg[rt], hi = (int32_t)reg[rs] % (int32_t)reg[rt];
+                }
+                break;
+            case 27: /* divu */
+                if (reg[rt] == 0) {
+                    lo = 0xffffffffu, hi = reg[rs];
+                } else {
+                    lo = reg[rs] / reg[rt], hi = reg[rs] % reg[rt];
+                }
                 break;
             case 32: /* add */
                 reg[rd] = added(reg[rs], reg[rt], pc);
@@ -288,6 +390,16 @@ static uint32_t interpret(routine_t* routine, uint32_t a0, uint32_t a1, uint32_t
                 target = next + immediate * 4;
             }
             break;
+        case 6: /* blez */
+            if ((int32_t)reg[rs] <= 0) {
+                target = next + immediate * 4;
+            }
+            break;
+        case 7: /* bgtz */
+            if ((int32_t)reg[rs] > 0) {
+                target = next + immediate * 4;
+            }
+            break;
         case 8: /* addi */
             reg[rt] = added(reg[rs], immediate, pc);
             break;
@@ -305,6 +417,9 @@ static uint32_t interpret(routine_t* routine, uint32_t a0, uint32_t a1, uint32_t
             break;
         case 13: /* ori */
             reg[rt] = reg[rs] | (word & 0xffff);
+            break;
+        case 14: /* xori */
+            reg[rt] = reg[rs] ^ (word & 0xffff);
             break;
         case 15: /* lui */
             reg[rt] = word << 16;
@@ -376,6 +491,137 @@ static uint32_t interpret(routine_t* routine, uint32_t a0, uint32_t a1, uint32_t
     return reg[2];
 }
 
+/* ---- the calls the test records ---- */
+
+/* The functions the routines call that need the GPU, the display or the
+ * console, which the test does not have (PSY-Z's GPU is ResetGraph's, and
+ * GetGraphType answers what it found): the link (--wrap) gives each one's
+ * calls to the recorder below, which keeps each side's calls, with what their
+ * arguments point at, and gives both sides the same results, from 0 to 3. */
+enum { RECORDS = 64, RECORDED_WORDS = 7, SHOWN_BYTES = 96 };
+
+typedef struct record {
+    const char* name;
+    int count;
+    uint32_t words[RECORDED_WORDS];
+    uint32_t shown[RECORDED_WORDS]; /* a hash of the bytes a word points at in the RAM */
+} record_t;
+
+static record_t records[2][RECORDS];
+static int recorded[2];
+static uint32_t record_results[RECORDS];
+
+static uint32_t shown(uint32_t address) {
+    uint32_t hash = 2166136261u, i;
+    if (address < 0x80000000u || address > RAM_END - SHOWN_BYTES) {
+        return 0;
+    }
+    for (i = 0; i < SHOWN_BYTES; i++) {
+        hash = (hash ^ *(uint8_t*)(uintptr_t)(address + i)) * 16777619u;
+    }
+    return hash;
+}
+
+static uint32_t record(const char* name, int count, const uint32_t* words) {
+    record_t* call;
+    int i;
+    if (recording < 0) {
+        printf("twin test: %s called outside a comparison\n", name);
+        exit(1);
+    }
+    if (recorded[recording] == RECORDS) {
+        recording = -1;
+        printf("twin test: %s: more than %d calls to record\n", running, RECORDS);
+        exit(1);
+    }
+    call = &records[recording][recorded[recording]];
+    call->name = name, call->count = count;
+    for (i = 0; i < count; i++) {
+        call->words[i] = words[i];
+        call->shown[i] = shown(words[i]);
+    }
+    return record_results[recorded[recording]++];
+}
+
+#define WORD(x) ((uint32_t)(uintptr_t)(x))
+
+uint32_t __wrap_ClearOTagR(uint32_t ot, uint32_t count) {
+    uint32_t words[] = { ot, count };
+    return record("ClearOTagR", 2, words);
+}
+
+uint32_t __wrap_DrawOTag(uint32_t ot) {
+    return record("DrawOTag", 1, &ot);
+}
+
+uint32_t __wrap_GetGraphType(void) {
+    return record("GetGraphType", 0, NULL);
+}
+
+uint32_t __wrap_GetVideoMode(void) {
+    return record("GetVideoMode", 0, NULL);
+}
+
+uint32_t __wrap_LoadClut2(uint32_t clut, uint32_t x, uint32_t y) {
+    uint32_t words[] = { clut, x, y };
+    return record("LoadClut2", 3, words);
+}
+
+uint32_t __wrap_LoadTPage(uint32_t pixels, uint32_t tp, uint32_t abr, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+    uint32_t words[] = { pixels, tp, abr, x, y, w, h };
+    return record("LoadTPage", 7, words);
+}
+
+uint32_t __wrap_PutDispEnv(uint32_t env) {
+    return record("PutDispEnv", 1, &env);
+}
+
+uint32_t __wrap_PutDrawEnv(uint32_t env) {
+    return record("PutDrawEnv", 1, &env);
+}
+
+uint32_t __wrap_ResetGraph(uint32_t mode) {
+    return record("ResetGraph", 1, &mode);
+}
+
+uint32_t __wrap_SetDispMask(uint32_t mask) {
+    return record("SetDispMask", 1, &mask);
+}
+
+/* The game's printf, the test's own outside a comparison. */
+int __wrap_printf(const char* format, ...) {
+    va_list arguments;
+    int written;
+    if (recording >= 0) {
+        uint32_t word = WORD(format);
+        return record("printf", 1, &word);
+    }
+    va_start(arguments, format);
+    written = vprintf(format, arguments);
+    va_end(arguments);
+    return written;
+}
+
+static void compare_records(const char* name) {
+    int i;
+    if (recorded[0] != recorded[1]) {
+        printf("twin test: %s's calls to what the test records: %d on the PS1 (first %s), %d in the port (first %s)\n",
+            name, recorded[0], recorded[0] ? records[0][0].name : "none", recorded[1],
+            recorded[1] ? records[1][0].name : "none");
+        differs(name, "how many calls it makes to what the test records");
+        return;
+    }
+    for (i = 0; i < recorded[0]; i++) {
+        const record_t *a = &records[0][i], *b = &records[1][i];
+        if (strcmp(a->name, b->name) != 0 || memcmp(a->words, b->words, a->count * sizeof *a->words) != 0
+            || memcmp(a->shown, b->shown, a->count * sizeof *a->shown) != 0) {
+            printf("twin test: %s's call %d: %s and %s\n", name, i, a->name, b->name);
+            differs(name, "a call to what the test records");
+            return;
+        }
+    }
+}
+
 /* ---- the comparison ---- */
 
 static uint8_t before[RAM_BYTES], original[RAM_BYTES];
@@ -391,10 +637,18 @@ static routine_t* find(const char* name) {
     exit(1);
 }
 
-/* The GTE's registers: the data registers a program can set and read back,
- * all but SXYP, which pushes, and the conversions from 28 up, then the
- * control registers. */
-enum { GTE_REGISTERS = 28, GTE_SXYP = 15, GTE_CONTROL = 32, GTE_ALL = GTE_REGISTERS + GTE_CONTROL };
+/* The GTE's registers: the data registers, all but SXYP, which pushes, then
+ * the control registers. Of the data registers IRGB, ORGB and LZCR follow
+ * from others, which a write sets back. */
+enum {
+    GTE_REGISTERS = 32,
+    GTE_SXYP = 15,
+    GTE_IRGB = 28,
+    GTE_ORGB = 29,
+    GTE_LZCR = 31,
+    GTE_CONTROL = 32,
+    GTE_ALL = GTE_REGISTERS + GTE_CONTROL
+};
 
 static void read_gte(uint32_t* values) {
     int i;
@@ -409,7 +663,7 @@ static void read_gte(uint32_t* values) {
 static void write_gte(const uint32_t* values) {
     int i;
     for (i = 0; i < GTE_REGISTERS; i++) {
-        if (i != GTE_SXYP) {
+        if (i != GTE_SXYP && i != GTE_IRGB && i != GTE_ORGB && i != GTE_LZCR) {
             Psyz_GteDataWrite(i, values[i]);
         }
     }
@@ -418,35 +672,91 @@ static void write_gte(const uint32_t* values) {
     }
 }
 
-/* Runs the routine name and the port's with the same arguments over the same
- * RAM and GTE, and leaves the RAM as it was. Their results must agree too
- * when result is set. */
-static void compare_all(const char* name, int result, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
-    routine_t* routine = find(name);
-    uint32_t gte_before[GTE_ALL], gte_original[GTE_ALL], gte_twin[GTE_ALL], returned;
+/* The RAM's words that hold a routine's address, which the port's C holds as
+ * that routine's in the port: they read as the PS1's in the comparison. */
+enum { FUNCTION_WORDS = 4 };
+static uint32_t function_words[FUNCTION_WORDS];
+static int function_word_count;
+
+static void as_the_ps1s(void) {
+    int i, j;
+    for (i = 0; i < function_word_count; i++) {
+        uint32_t* word = (uint32_t*)(uintptr_t)function_words[i];
+        for (j = 0; j < ROUTINES; j++) {
+            if (*word == WORD(routines[j].twin)) {
+                *word = routines[j].address;
+            }
+        }
+    }
+}
+
+/* Puts the constant data of routine and of the routines it calls in the RAM. */
+static void place_rodata(const routine_t* routine, int depth) {
+    uint32_t i;
+    if (routine->rodata_bytes != 0) {
+        memcpy((void*)(uintptr_t)routine->rodata_address, routine->rodata, routine->rodata_bytes);
+    }
+    for (i = 0; i < routine->call_count && depth < CALLS_DEEP; i++) {
+        if (routine->calls[i].routine >= 0) {
+            place_rodata(&routines[routine->calls[i].routine], depth + 1);
+        }
+    }
+}
+
+/* Runs routine and the port's C with the same arguments, the first four in
+ * registers and the rest on the stack, over the same RAM and GTE, and leaves
+ * the RAM as it was. Their results must agree too in result's bits: those of
+ * the type the function returns, which in the port fills no more of its
+ * register. */
+static void compare_routine(routine_t* routine, uint32_t result, const uint32_t* arguments, int count) {
+    uint32_t gte_before[GTE_ALL], gte_original[GTE_ALL], gte_twin[GTE_ALL], returned, twin_returned;
+    uint32_t words[12] = { 0 };
+    native_t twin = (native_t)routine->twin;
+    int i;
 
     runs++;
+    memcpy(words, arguments, count * sizeof *words);
+    memcpy((void*)(uintptr_t)(STACK + 16), words + 4, 32);
+    place_rodata(routine, 0);
     memcpy(before, RAM, RAM_BYTES);
     read_gte(gte_before);
-    returned = interpret(routine, a0, a1, a2, a3);
-    memset((void*)(uintptr_t)(STACK - STACK_BYTES), 0, STACK_BYTES);
+    for (i = 0; i < RECORDS; i++) {
+        record_results[i] = below(4);
+    }
+    recorded[0] = recorded[1] = 0;
+    recording = 0;
+    returned = interpret(routine, words[0], words[1], words[2], words[3]);
+    recording = -1;
+    memset((void*)(uintptr_t)(STACK - STACK_BYTES), 0, STACK_BYTES + ARGUMENT_BYTES);
     memcpy(original, RAM, RAM_BYTES);
     read_gte(gte_original);
 
     memcpy(RAM, before, RAM_BYTES);
     write_gte(gte_before);
-    if (routine->twin(a0, a1, a2, a3) != returned && result) {
-        differs(name, "its result");
+    recording = 1;
+    twin_returned = twin(words[0], words[1], words[2], words[3], words[4], words[5], words[6], words[7], words[8],
+        words[9], words[10], words[11]);
+    recording = -1;
+    if (((twin_returned ^ returned) & result) != 0) {
+        differs(routine->name, "its result");
     }
-    memset((void*)(uintptr_t)(STACK - STACK_BYTES), 0, STACK_BYTES);
+    memset((void*)(uintptr_t)(STACK - STACK_BYTES), 0, STACK_BYTES + ARGUMENT_BYTES);
+    as_the_ps1s();
     read_gte(gte_twin);
     if (memcmp(original, RAM, RAM_BYTES) != 0) {
-        differs(name, "the RAM");
+        differs(routine->name, "the RAM");
     }
     if (memcmp(gte_original, gte_twin, sizeof gte_twin) != 0) {
-        differs(name, "the GTE");
+        differs(routine->name, "the GTE");
     }
+    compare_records(routine->name);
     memcpy(RAM, before, RAM_BYTES);
+}
+
+/* The routine name, with four arguments. */
+static void compare_all(const char* name, int result, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
+    uint32_t arguments[] = { a0, a1, a2, a3 };
+    compare_routine(find(name), result ? 0xffffffffu : 0, arguments, 4);
 }
 
 /* A routine that returns nothing. */
@@ -643,7 +953,7 @@ static void set_map_gte(int identity) {
     Psyz_GteCtrlWrite(GTE_ZSF3, below(5) ? 0x155 : below(4096));
     Psyz_GteCtrlWrite(GTE_ZSF4, below(5) ? 0x100 : below(4096));
     for (i = 0; i < GTE_REGISTERS; i++) {
-        if (i != GTE_SXYP) {
+        if (i != GTE_SXYP && i != GTE_IRGB) {
             Psyz_GteDataWrite(i, any());
         }
     }
@@ -1148,6 +1458,362 @@ static void test_texts(int count) {
     }
 }
 
+/* ---- the Psy-Q libraries the port compiles ---- */
+
+/* The libraries' globals, by the names the program gives them (globals.ld). */
+#define NAMED(type, name, label) extern type name __asm__(LABEL(__USER_LABEL_PREFIX__, label))
+extern int16_t g_psyq_gte_sine_quarter_table[], g_psyq_gte_atan_ratio_table[];
+extern uint8_t Font[], g_psyq_gpu_font_asset[];
+extern int32_t g_psyq_gpu_font_window_count, g_psyq_gpu_default_font_window, g_psyq_gpu_font_allocated_characters;
+extern uint32_t g_psyq_gpu_font_hex_digits, g_psyq_gpu_printf;
+extern uint16_t g_psyq_gpu_font_tpage, g_psyq_gpu_font_clut;
+extern uint8_t g_psyq_gpu_font_clut_y_offset_immediate;
+extern uint32_t GsOUT_PACKET_P, PSDCNT;
+extern int32_t HWD0, VWD0;
+extern uint8_t GsDISPENV[], GsIDMATRIX[], g_psyq_gs_clear_tile[];
+NAMED(int16_t, gs_draw_buffer, "world.PSDIDX");
+NAMED(int16_t, gs_offset_mode, "world.PSDGPU");
+NAMED(int16_t, gs_offset_x, "world.GsORGOFSX");
+NAMED(int16_t, gs_offset_y, "world.GsORGOFSY");
+NAMED(uint8_t, gs_position[], "world.POSITION");
+NAMED(uint8_t, gs_clip[], "world.CLIP2");
+NAMED(uint8_t, gs_draw_environment[], "world.GsDRAWENV");
+NAMED(uint8_t, gs_buffer_x[], "world.PSDOFSX");
+NAMED(uint8_t, gs_buffer_y[], "world.PSDOFSY");
+
+/* The GTE's control registers at random: rotation, translation, light,
+ * color, offsets, projection and depth cueing. */
+static void random_gte(void) {
+    int i;
+    for (i = 0; i < GTE_CONTROL - 1; i++) {
+        Psyz_GteCtrlWrite(i, any());
+    }
+}
+
+/* The routine name with count arguments, and the bits of its result. */
+static void compare_with(const char* name, uint32_t result, int count, ...) {
+    uint32_t arguments[12];
+    va_list list;
+    int i;
+    va_start(list, count);
+    for (i = 0; i < count; i++) {
+        arguments[i] = va_arg(list, uint32_t);
+    }
+    va_end(list);
+    compare_routine(find(name), result, arguments, count);
+}
+
+static void test_library_math(int count) {
+    fill(WORD(g_psyq_gte_sine_quarter_table), 2052);
+    fill(WORD(g_psyq_gte_atan_ratio_table), 2052);
+    while (count-- > 0) {
+        uint32_t matrices = ARENA, vectors = ARENA + 0x100;
+        int32_t x = (int32_t)any() >> below(32), y = (int32_t)any() >> below(32);
+
+        compare_result("main.rsin", number(), 0, 0, 0);
+        compare_result("main.rcos", number(), 0, 0, 0);
+        compare_result("main.sin_1", below(4096), 0, 0, 0);
+        compare_result("main.Lzc", number(), 0, 0, 0);
+        compare_result("main.csqrt", (int32_t)any() >> below(32), 0, 0, 0);
+        compare_result("main.psyq_gte_csqrt_kernel", (int32_t)any() >> below(32), 0, 0, 0);
+        if (below(8) == 0) {
+            x = 0;
+        }
+        if (below(8) == 0) {
+            y = 0;
+        }
+        compare_result("main.ratan2", y, x, 0, 0);
+        fill(ARENA, 0x200);
+        random_gte();
+        compare_result("main.MulMatrix0", matrices, matrices + 0x20, matrices + 0x40, 0);
+        compare_result("main.MulMatrix2", matrices, matrices + 0x20, 0, 0);
+        compare_result("main.ScaleMatrixL", matrices, vectors, 0, 0);
+        compare("main.RotTransSV", vectors, vectors + 0x10, vectors + 0x20, 0);
+    }
+}
+
+static void test_library_primitives(int count) {
+    static const char* const setters[] = { "main.SetPolyF3", "main.SetPolyFT3", "main.SetPolyG3", "main.SetPolyGT3",
+        "main.SetPolyF4", "main.SetPolyFT4", "main.SetPolyG4", "main.SetPolyGT4", "main.SetSprt8", "main.SetSprt16",
+        "main.SetSprt", "main.SetTile1", "main.SetTile8", "main.SetTile16", "main.SetTile", "main.SetLineF2",
+        "main.SetLineG2", "main.SetLineF3", "main.SetLineG3", "main.SetLineF4", "main.SetLineG4", "main.SetBlockFill",
+        "main.SetDrawMove" };
+    while (count-- > 0) {
+        uint32_t primitive = ARENA + 4 * below(64), ot = ARENA + 0x100 + 4 * below(32);
+        size_t i;
+
+        fill(ARENA, 0x400);
+        for (i = 0; i < sizeof setters / sizeof *setters; i++) {
+            compare(setters[i], primitive, 0, 0, 0);
+        }
+        compare("main.SetSemiTrans", primitive, below(2) ? below(2) : any(), 0, 0);
+        compare("main.SetShadeTex", primitive, below(2) ? below(2) : any(), 0, 0);
+        compare("main.AddPrim", ot, primitive, 0, 0);
+        compare("main.AddPrims", ot, primitive, ARENA + 0x200 + 4 * below(64), 0);
+        compare_with("main.GetClut", 0xffff, 2, any(), any());
+        compare_with("main.GetTPage", 0xffff, 4, any(), any(), any(), any());
+        compare_with("main.SetDefDispEnv", 0xffffffffu, 5, primitive, any(), any(), any(), any());
+    }
+}
+
+/* ---- the font ---- */
+
+/* A font window, psyq_font_window_t: its TILE, its DR_MODE and the rest. */
+enum {
+    WINDOW_BYTES = 48,
+    WINDOW_TILE_CODE = 7,
+    WINDOW_TILE_X = 8,
+    WINDOW_TILE_Y = 10,
+    WINDOW_TILE_W = 12,
+    WINDOW_TILE_H = 14,
+    WINDOW_LIMIT = 28,
+    WINDOW_SPRITES = 32,
+    WINDOW_TEXT = 36,
+    WINDOW_COUNT = 40,
+    WINDOW_NO_WRAP = 44,
+    WINDOWS = 8,
+};
+#define FONT_TEXTS   (ARENA + 0x3000) /* 0x100 for each window */
+#define FONT_SPRITES (ARENA + 0x4000) /* 0x400 for each window */
+
+static void* window_field(int window, int offset) {
+    return Font + window * WINDOW_BYTES + offset;
+}
+
+/* Windows that hold text and sprites in the arena, with limits that keep them
+ * there. */
+static void random_windows(void) {
+    int window;
+    fill(WORD(Font), WINDOWS * WINDOW_BYTES);
+    g_psyq_gpu_font_window_count = 1 + below(WINDOWS);
+    g_psyq_gpu_default_font_window = below(WINDOWS);
+    for (window = 0; window < WINDOWS; window++) {
+        int32_t limit = below(4) ? below(64) : below(200);
+        *(int32_t*)window_field(window, WINDOW_LIMIT) = limit;
+        *(int32_t*)window_field(window, WINDOW_COUNT) = below(limit + 2);
+        *(uint32_t*)window_field(window, WINDOW_TEXT) = FONT_TEXTS + 0x100 * window;
+        *(uint32_t*)window_field(window, WINDOW_SPRITES) = FONT_SPRITES + 0x400 * window;
+        *(int32_t*)window_field(window, WINDOW_NO_WRAP) = below(2) ? below(2) : any();
+        *(uint8_t*)window_field(window, WINDOW_TILE_CODE) = below(2) ? 0 : any();
+        *(int16_t*)window_field(window, WINDOW_TILE_X) = around(300);
+        *(int16_t*)window_field(window, WINDOW_TILE_Y) = around(300);
+        *(int16_t*)window_field(window, WINDOW_TILE_W) = below(300);
+        *(int16_t*)window_field(window, WINDOW_TILE_H) = below(300);
+    }
+}
+
+/* The default window without text at times, which the font reads only for an
+ * id that is not a window's. */
+static void maybe_without_text(void) {
+    if (below(4) == 0) {
+        *(uint32_t*)window_field(g_psyq_gpu_default_font_window, WINDOW_TEXT) = 0;
+    }
+}
+
+/* A character the font draws, or one of its controls. */
+static char font_character(void) {
+    static const char controls[] = "\t\n  ~";
+    return below(4) ? (char)(33 + below(94)) : controls[below(sizeof controls - 1)];
+}
+
+static void test_font(int count) {
+    routine_t* load = find("main.FntLoad");
+    routine_t patched = *load;
+    uint32_t words[64], immediate = (WORD(&g_psyq_gpu_font_clut_y_offset_immediate) - load->address) / 4;
+
+    if (load->count > 64 || immediate >= load->count || (load->words[immediate] & 0xffff) != 128) {
+        differs("main.FntLoad", "where the immediate main_gfx_load_efc_fnt writes is");
+        return;
+    }
+    memcpy(words, load->words, load->count * 4);
+    patched.words = words;
+    while (count-- > 0) {
+        int window, i;
+
+        fill(ARENA, 0x6000);
+        random_windows();
+        fill(WORD(g_psyq_gpu_font_asset), 2560);
+
+        /* FntLoad with the CLUT's row the game writes into its code, which the port reads there. */
+        words[immediate] = (words[immediate] & 0xffff0000u) | (below(2) ? 128 : below(256));
+        memcpy((void*)(uintptr_t)load->address, words, load->count * 4);
+        {
+            uint32_t arguments[] = { below(1024), below(512) };
+            compare_routine(&patched, 0, arguments, 2);
+        }
+
+        function_words[0] = WORD(&g_psyq_gpu_printf), function_word_count = 1;
+        compare("main.SetDumpFnt", around(10), 0, 0, 0);
+        function_word_count = 0;
+
+        g_psyq_gpu_font_window_count = below(WINDOWS + 1);
+        g_psyq_gpu_font_allocated_characters = below(2) ? below(200) : 1000 + below(40);
+        compare_with(
+            "main.FntOpen", 1, 6, around(512), around(512), below(3) ? below(256) : 0, below(256), below(3), below(80));
+
+        /* FntFlush over text with its controls, the color's among them. */
+        random_windows();
+        for (window = 0; window < WINDOWS; window++) {
+            char* text = (char*)(uintptr_t)(FONT_TEXTS + 0x100 * window);
+            int length = below(80);
+            for (i = 0; i < length; i++) {
+                text[i] = font_character();
+                if (text[i] == '~' && i + 4 < length && below(2)) {
+                    text[++i] = 'c', text[++i] = '0' + below(10), text[++i] = '0' + below(10);
+                    text[++i] = '0' + below(10);
+                }
+            }
+            text[length] = 0;
+        }
+        window = below(4) ? below(g_psyq_gpu_font_window_count) : around(20);
+        if (window < 0 || window >= g_psyq_gpu_font_window_count) {
+            maybe_without_text();
+        }
+        compare_result("main.FntFlush", window, 0, 0, 0);
+    }
+}
+
+/* FntPrint with a format of what it supports and the arguments it takes. */
+static void test_font_print(int count) {
+    static const char conversions[] = "dxXcs";
+    char* hex = (char*)(uintptr_t)(ARENA + 0x2f00);
+
+    memcpy(hex, "0123456789ABCDEF", 17);
+    while (count-- > 0) {
+        uint32_t arguments[12], format = ARENA + 0x2000, strings = ARENA + 0x2800;
+        char* text = (char*)(uintptr_t)format;
+        int used = 0, length = 0, pieces = below(12), i;
+
+        fill(ARENA, 0x2f00);
+        random_windows();
+        g_psyq_gpu_font_hex_digits = WORD(hex);
+        if (below(2)) {
+            arguments[used++] = below(g_psyq_gpu_font_window_count);
+        } else {
+            maybe_without_text();
+        }
+        arguments[used++] = format;
+        for (i = 0; i < pieces; i++) {
+            char conversion = conversions[below(sizeof conversions - 1)];
+            if (below(3) || used == 12) {
+                text[length++] = below(8) ? (char)(32 + below(95)) : '%';
+                if (text[length - 1] == '%') {
+                    text[length++] = '%';
+                }
+                continue;
+            }
+            text[length++] = '%';
+            if (below(2)) {
+                if (below(2)) {
+                    text[length++] = '0';
+                }
+                text[length++] = '1' + below(9);
+                if (below(3) == 0) {
+                    text[length++] = '0' + below(10);
+                }
+            }
+            text[length++] = conversion;
+            if (conversion == 's') {
+                char* string = (char*)(uintptr_t)strings;
+                int size = below(20), j;
+                for (j = 0; j < size; j++) {
+                    string[j] = (char)(1 + below(255));
+                }
+                string[size] = 0;
+                arguments[used++] = strings;
+                strings += 32;
+            } else {
+                arguments[used++] = conversion == 'd' ? (uint32_t)number() : any();
+            }
+        }
+        text[length] = 0;
+        compare_routine(find("main.FntPrint"), 0xffffffffu, arguments, used);
+    }
+}
+
+/* ---- LIBGS ---- */
+
+/* A GsOT in the arena, its table past it with room before for a z below the
+ * table's offset. */
+#define GS_OT      ARENA
+#define GS_TABLE   (ARENA + 0x1000)
+#define GS_PACKETS (ARENA + 0x2000)
+#define GS_OBJECT  (ARENA + 0x3000)
+
+static void random_gs(void) {
+    uint32_t* ot = (uint32_t*)(uintptr_t)GS_OT;
+    fill(ARENA, 0x4000);
+    ot[0] = below(8);                 /* length */
+    ot[1] = GS_TABLE;                 /* org */
+    ot[2] = below(16);                /* offset */
+    ot[4] = GS_TABLE + 4 * below(64); /* tag */
+    GsOUT_PACKET_P = GS_PACKETS + 4 * below(16);
+    gs_draw_buffer = below(2);
+    gs_offset_mode = below(2) ? 0 : any();
+    gs_offset_x = around(512), gs_offset_y = around(512);
+    fill(WORD(gs_position), 4);
+    fill(WORD(gs_clip), 8);
+    fill(WORD(gs_draw_environment), 92);
+    fill(WORD(gs_buffer_x), 4);
+    fill(WORD(gs_buffer_y), 4);
+    fill(WORD(GsDISPENV), 20);
+    GsDISPENV[17] = below(2); /* isrgb24 */
+    fill(WORD(GsIDMATRIX), 32);
+    HWD0 = any(), VWD0 = any();
+    PSDCNT = below(4) ? any() : 0xffffffffu;
+    random_gte();
+}
+
+static void test_libgs(int count) {
+    while (count-- > 0) {
+        uint32_t* object = (uint32_t*)(uintptr_t)GS_OBJECT;
+        uint32_t z = below(80);
+
+        random_gs();
+        compare("world.GsSetWorkBase", GS_PACKETS + 4 * below(16), 0, 0, 0);
+        compare_result("world.GsGetActiveBuff", 0, 0, 0, 0);
+        compare("world.GsSetClip2D", GS_OBJECT, 0, 0, 0);
+        compare("world.GsClearOt", below(0x10000), below(0x10000), GS_OT, 0);
+        compare("world.GsDrawOt", GS_OT, 0, 0, 0);
+        compare("world.GsSortClear", below(256), below(256), below(256), GS_OT);
+        compare("world.GsSetDrawBuffClip", 0, 0, 0, 0);
+        compare("world.GsSetDrawBuffOffset", 0, 0, 0, 0);
+        compare("world.GsDefDispBuff", below(1024), below(512), below(1024), below(512));
+        compare("world.GsSwapDispBuff", 0, 0, 0, 0);
+        compare("world.GsInit3D", 0, 0, 0, 0);
+        compare_with("world.GsInitGraph", 0, 5, 1 + below(1024), 1 + below(512), below(0x40), below(2), below(2));
+        compare_with("world.GsInitGraph2", 0, 5, 1 + below(1024), 1 + below(512), below(0x40), below(2), below(2));
+
+        /* A TIM's header, with or without its CLUT, its blocks in the arena. */
+        object[0] = below(2) ? 8 | below(4) : below(4);
+        object[1] = 12 + 4 * below(64);
+        compare("world.GsGetTimInfo", GS_OBJECT, GS_OBJECT + 0x800, 0, 0);
+
+        /* The sorters, over a sprite, a line, a box and a polygon at random. */
+        object[0] = below(2) ? any() & ~0x80000000u : any();
+        object[1] = any();
+        if (below(2)) {
+            object[0] &= ~(1u << 27);
+        }
+        if (below(4) == 0) {
+            object[2] &= below(2) ? 0xffff0000u : 0xffff; /* w or h 0 */
+        }
+        if (below(2)) {
+            object[7] = 0x10001000; /* scale 1.0 on both axes */
+            if (below(2)) {
+                object[8] = 0; /* no rotation */
+                object[0] &= below(2) ? ~0xc00000u : ~0u;
+            }
+        }
+        compare("world.GsSortSprite", GS_OBJECT, GS_OT, z, 0);
+        compare("world.GsSortFastSprite", GS_OBJECT, GS_OT, z, 0);
+        compare("world.GsSortFlipSprite", GS_OBJECT, GS_OT, z, 0);
+        compare("world.GsSortLine", GS_OBJECT, GS_OT, z, 0);
+        compare("world.GsSortBoxFill", GS_OBJECT, GS_OT, z, 0);
+        compare("world.GsSortPoly", GS_OBJECT, GS_OT, z, 0);
+    }
+}
+
 /* ---- the reset ---- */
 
 static int loops;
@@ -1216,6 +1882,9 @@ static void test_reset(void) {
 /* The routines whose twin does something else than their words, or nothing
  * to compare: those of the stack and of $gp, and the empty ones. */
 static const char* const not_compared[] = {
+    /* Their words call the BIOS, which the test does not have. */
+    "main.bcopy",
+    "main.bzero",
     "battle.thread_get_current_global_pointer",
     "main_overlay_battle_entry_stub",
     "main_restore_game_loop_stack_pointer",
@@ -1226,12 +1895,19 @@ static const char* const not_compared[] = {
     "world.thread_get_current_global_pointer",
 };
 
-/* Each of these has a jump behind a jump, which nothing reaches. */
-static const char* const with_dead_jump[] = {
-    "battle_map_queue_textured_triangles",
-    "battle_map_queue_textured_quads",
-    "battle_map_queue_untextured_triangles",
-    "battle_map_queue_untextured_quads",
+/* The instructions of a routine that nothing reaches. */
+static const struct unreachable {
+    const char* name;
+    uint32_t count;
+} unreachable[] = {
+    /* A jump behind a jump. */
+    { "battle_map_queue_textured_triangles", 2 },
+    { "battle_map_queue_textured_quads", 2 },
+    { "battle_map_queue_untextured_triangles", 2 },
+    { "battle_map_queue_untextured_quads", 2 },
+    /* The shift left for a scale of 0 or more: Lzc counts 1 to 32 bits, so
+     * the scale stays below 0. */
+    { "main.csqrt", 3 },
 };
 
 static int listed(const char* name, const char* const* list, size_t count) {
@@ -1243,24 +1919,58 @@ static int listed(const char* name, const char* const* list, size_t count) {
     return 0;
 }
 
-/* Every routine runs whole, or is one not_compared lists. Returns how many
- * ran. */
+/* The traps ASPSX puts after a division: break 7 for a divisor of zero, and
+ * break 6 for a divisor of -1 and a dividend of 0x80000000, after the test of
+ * the dividend, which runs only for a divisor of -1. */
+enum { BREAK_ZERO = 0x0007000d, BREAK_OVERFLOW = 0x0006000d };
+
+static int traps_only(const routine_t* routine, uint32_t j) {
+    uint32_t k;
+    for (k = j; k < routine->count && k <= j + 2; k++) {
+        if (routine->words[k] == BREAK_OVERFLOW) {
+            return 1;
+        }
+    }
+    return routine->words[j] == BREAK_ZERO;
+}
+
+/* Every routine runs whole, but for its division's traps and what
+ * unreachable lists, or is one not_compared lists. Returns how many ran. */
 static int check_coverage(void) {
     int ran = 0, i;
     for (i = 0; i < ROUTINES; i++) {
         const routine_t* routine = &routines[i];
-        uint32_t missed = 0, j;
-        uint32_t dead = listed(routine->name, with_dead_jump, sizeof with_dead_jump / sizeof *with_dead_jump) ? 2 : 0;
+        uint32_t missed = 0, traps = 0, first[8], j;
+        uint32_t dead = 0;
 
         if (listed(routine->name, not_compared, sizeof not_compared / sizeof *not_compared)) {
             continue;
         }
+        for (j = 0; j < sizeof unreachable / sizeof *unreachable; j++) {
+            if (strcmp(unreachable[j].name, routine->name) == 0) {
+                dead = unreachable[j].count;
+            }
+        }
         for (j = 0; j < routine->count; j++) {
-            missed += routine->hits[j] == 0;
+            if (routine->hits[j] != 0) {
+                continue;
+            }
+            if (traps_only(routine, j)) {
+                traps++;
+                continue;
+            }
+            if (missed < 8) {
+                first[missed] = routine->address + 4 * j;
+            }
+            missed++;
         }
         if (missed != dead) {
-            printf("twin test: %u of %s's %u instructions never ran, and %u cannot\n", missed, routine->name,
-                routine->count, dead);
+            printf("twin test: %u of %s's %u instructions never ran, and %u cannot (and %u only trap):", missed,
+                routine->name, routine->count, dead, traps);
+            for (j = 0; j < missed && j < 8; j++) {
+                printf(" 0x%08x", first[j]);
+            }
+            printf("\n");
             differences++;
         }
         ran++;
@@ -1283,6 +1993,11 @@ static int run_tests(void) {
     test_thread_reads(100 * scale);
     test_copies(200 * scale);
     test_texts(200 * scale);
+    test_library_math(2000 * scale);
+    test_library_primitives(300 * scale);
+    test_font(300 * scale);
+    test_font_print(1000 * scale);
+    test_libgs(1000 * scale);
     test_threads(&schedulers[0], 1000 * scale);
     test_threads(&schedulers[1], 1000 * scale);
     test_thread_fault();

@@ -130,15 +130,19 @@ target_link_libraries(fft_memory_test PRIVATE fft_platform)
 fft_port_program(fft_memory_test)
 
 # The test of the port's C of what the game has in assembly: the twins of the
-# routines and the C functions that hold some (link/twins.rsp, the copies of
-# their objects) and the GTE operations, each against the PS1's words, which
-# make build EDITION=port writes to test/twin_code.h; and of the reset.
+# routines and the C functions that hold some, and the Psy-Q libraries' C the
+# port compiles (link/twins.rsp, the copies of their objects), and the GTE
+# operations, each against the PS1's words, which make build EDITION=port
+# writes to test/twin_code.h; and of the reset. The functions those call that
+# need PSY-Z's GPU or the console go to the test's recorder (--wrap).
 add_library(fft_gte_operations OBJECT EXCLUDE_FROM_ALL test/gte_operations.c)
 fft_port_game(fft_gte_operations)
 add_executable(fft_twin_test EXCLUDE_FROM_ALL test/twin_test.c $<TARGET_OBJECTS:fft_gte_operations>)
 fft_port_platform(fft_twin_test)
 target_include_directories(fft_twin_test PRIVATE ${CMAKE_BINARY_DIR}/test)
-target_link_options(fft_twin_test PRIVATE @${CMAKE_BINARY_DIR}/link/twins.rsp ${CMAKE_BINARY_DIR}/link/globals.ld)
+target_link_options(fft_twin_test PRIVATE @${CMAKE_BINARY_DIR}/link/twins.rsp ${CMAKE_BINARY_DIR}/link/globals.ld
+    "LINKER:--wrap=ClearOTagR,--wrap=DrawOTag,--wrap=GetGraphType,--wrap=GetVideoMode,--wrap=LoadClut2"
+    "LINKER:--wrap=LoadTPage,--wrap=PutDispEnv,--wrap=PutDrawEnv,--wrap=ResetGraph,--wrap=SetDispMask,--wrap=printf")
 set_property(TARGET fft_twin_test PROPERTY LINK_DEPENDS ${CMAKE_BINARY_DIR}/link/twins.rsp ${CMAKE_BINARY_DIR}/link/globals.ld)
 target_link_libraries(fft_twin_test PRIVATE fft_platform psyz)
 fft_port_program(fft_twin_test)

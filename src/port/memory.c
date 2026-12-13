@@ -391,6 +391,8 @@ static void __attribute__((noreturn, noinline)) report_stack_passed(void) {
     stop(STACK_PASSED, passed_where, passed_addr);
 }
 
+static LONG WINAPI last_chance(EXCEPTION_POINTERS* info);
+
 /* A vectored handler, called for every exception before the frame handlers:
  * one outside the game's code goes on to the next. */
 static LONG CALLBACK fault(EXCEPTION_POINTERS* info) {
@@ -414,6 +416,12 @@ static LONG CALLBACK fault(EXCEPTION_POINTERS* info) {
         stop(RAM_JUMP, c->Eip, e->NumberParameters >= 2 ? (uint32_t)e->ExceptionInformation[1] : 0);
     }
     if (e->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || e->NumberParameters < 2 || !in_game_code(c->Eip)) {
+        /* On a stack of the game's code with no frame handler in its chain
+         * (threads.c), the system would end the program without running
+         * last_chance. */
+        if (in_stacks(c->Esp) && ((NT_TIB*)NtCurrentTeb())->ExceptionList == (void*)-1) {
+            return last_chance(info);
+        }
         return EXCEPTION_CONTINUE_SEARCH;
     }
     addr = (uint32_t)e->ExceptionInformation[1];
