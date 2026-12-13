@@ -1110,6 +1110,11 @@ through headers.
 - `StCdInterrupt`: tracks frame numbers through the header's low `u16`, while DMA completion and OPEN retain the full `u32` frame number.
 - `psyq_gte_apply_rotation_ir`: writes saturated IR1–IR3 32-bit output values and returns its unchanged third argument.
 - `sprintf`: unsupported conversions terminate output, `%#p` prefixes `0p`, hexadecimal alternate form prefixes zero, and `%#.0o` with zero emits no digit.
+- `battle_ai_build_command`, the AI stages it runs and `wldcore_map_find_best_route_path`: split their
+  work over frames by the horizontal blanks `VSync(1)` counts since the last vertical blank (an AI
+  stage stops at 313, 325 or 441 and the next call resumes it; the world map's route search draws a
+  frame past 200), so how many frames a search takes follows the PS1's speed. On another machine the
+  count says nothing of the host's speed; under the port's counted clock it is 0, and no search splits.
 - JOBSTTS.OUT offset `0x0` and BUNIT.OUT offset `0x200` hold the literal `"%d"`
   (`g_jobstts_text_decimal_format`, `g_bunit_text_decimal_format`) used by `src/event/jobstts_menu_script_draw_formatted_number.c` and
   `src/event/bunit_menu_script_draw_plain_number.c`.

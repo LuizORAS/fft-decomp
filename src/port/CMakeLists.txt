@@ -134,7 +134,8 @@ fft_port_program(fft_memory_test)
 # port compiles (link/twins.rsp, the copies of their objects), and the GTE
 # operations, each against the PS1's words, which make build EDITION=port
 # writes to test/twin_code.h; and of the reset. The functions those call that
-# need PSY-Z's GPU or the console go to the test's recorder (--wrap).
+# need PSY-Z's GPU, its drive or the console go to the test's recorder
+# (--wrap).
 add_library(fft_gte_operations OBJECT EXCLUDE_FROM_ALL test/gte_operations.c)
 fft_port_game(fft_gte_operations)
 add_executable(fft_twin_test EXCLUDE_FROM_ALL test/twin_test.c $<TARGET_OBJECTS:fft_gte_operations>)
@@ -142,7 +143,8 @@ fft_port_platform(fft_twin_test)
 target_include_directories(fft_twin_test PRIVATE ${CMAKE_BINARY_DIR}/test)
 target_link_options(fft_twin_test PRIVATE @${CMAKE_BINARY_DIR}/link/twins.rsp ${CMAKE_BINARY_DIR}/link/globals.ld
     "LINKER:--wrap=ClearOTagR,--wrap=DrawOTag,--wrap=GetGraphType,--wrap=GetVideoMode,--wrap=LoadClut2"
-    "LINKER:--wrap=LoadTPage,--wrap=PutDispEnv,--wrap=PutDrawEnv,--wrap=ResetGraph,--wrap=SetDispMask,--wrap=printf")
+    "LINKER:--wrap=LoadTPage,--wrap=PutDispEnv,--wrap=PutDrawEnv,--wrap=ResetGraph,--wrap=SetDispMask,--wrap=printf"
+    "LINKER:--wrap=CdControl,--wrap=CdDataCallback,--wrap=CdReadyCallback")
 set_property(TARGET fft_twin_test PROPERTY LINK_DEPENDS ${CMAKE_BINARY_DIR}/link/twins.rsp ${CMAKE_BINARY_DIR}/link/globals.ld)
 target_link_libraries(fft_twin_test PRIVATE fft_platform psyz)
 fft_port_program(fft_twin_test)
@@ -153,13 +155,14 @@ fft_port_platform(fft_loader_test)
 target_link_libraries(fft_loader_test PRIVATE fft_loader fft_platform)
 fft_port_program(fft_loader_test)
 
-# The program: its main (main.c), and what make build EDITION=port writes
-# from target/ once the game is compiled: the copies of the game's functions
-# (link/objects.rsp, rewritten whenever a copy is), each row's function and
-# the marks around the game's code (link/native.c), the traps and stops
-# (link/traps.c) and the globals at their PS1 addresses (link/globals.ld, a
-# script that adds to the linker's own).
-add_executable(fft_port EXCLUDE_FROM_ALL main.c ${CMAKE_BINARY_DIR}/link/native.c $<TARGET_OBJECTS:fft_traps>)
+# The program: its main (main.c), a run's script (run.c), and what make
+# build EDITION=port writes from target/ once the game is compiled: the
+# copies of the game's functions (link/objects.rsp, rewritten whenever a copy
+# is), each row's function and the marks around the game's code
+# (link/native.c), the traps and stops (link/traps.c) and the globals at
+# their PS1 addresses (link/globals.ld, a script that adds to the linker's
+# own).
+add_executable(fft_port EXCLUDE_FROM_ALL main.c run.c ${CMAKE_BINARY_DIR}/link/native.c $<TARGET_OBJECTS:fft_traps>)
 fft_port_platform(fft_port)
 target_link_options(fft_port PRIVATE @${CMAKE_BINARY_DIR}/link/objects.rsp ${CMAKE_BINARY_DIR}/link/globals.ld)
 set_property(TARGET fft_port PROPERTY LINK_DEPENDS ${CMAKE_BINARY_DIR}/link/objects.rsp ${CMAKE_BINARY_DIR}/link/globals.ld)

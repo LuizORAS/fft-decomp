@@ -63,6 +63,14 @@ var portPsyqSources = []string{
 	// lie in the PS1's RAM, and FntLoad reads the CLUT row
 	// main_gfx_load_efc_fnt writes into its code (QUIRKS.md).
 	"libgpu/FntFlush.c", "libgpu/FntLoad.c", "libgpu/FntOpen.c", "libgpu/FntPrint.c", "libgpu/SetDumpFnt.c",
+	// LIBCD's stream: its ring and state lie in the PS1's RAM, where OPEN's
+	// movie player reads them too (g_psyq_cd_stream_interrupt_pending); it
+	// takes each sector from PSY-Z's drive (CdReady, CdGetSector), and its
+	// port forms ask PSY-Z's DMA controller for the rest.
+	"libcd/CdRead2.c", "libcd/StCdInterrupt.c", "libcd/StClearRing.c", "libcd/StFreeRing.c", "libcd/StGetBackloc.c",
+	"libcd/StGetNext.c", "libcd/StRingStatus.c", "libcd/StSetMask.c", "libcd/StSetRing.c", "libcd/StSetStream.c",
+	"libcd/StUnSetRing.c", "libcd/data_ready_callback.c", "libcd/dma_execute.c", "libcd/init_ring_status.c",
+	"libcd/mem2mem.c", "libcd/psyq_cd_stream_ready_callback.c",
 	// LIBGTE's arithmetic, on the PS1's tables.
 	"libgte/Lzc.c", "libgte/MulMatrix0.c", "libgte/MulMatrix2.c", "libgte/RotTransSV.c", "libgte/ScaleMatrixL.c",
 	"libgte/csqrt.c", "libgte/psyq_gte_csqrt_kernel.c", "libgte/ratan2.c", "libgte/rcos.c", "libgte/rsin.c",

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -30,6 +31,17 @@ const portGameStarts = "port: the game's main starts"
 // portStopsAtMain is the line the program stops with in place of
 // portGameStarts when it is given --stop-at-main.
 const portStopsAtMain = "port: the game reaches its main, where --stop-at-main stops it"
+
+// portTitleFunction is where the program over the player's disc must stop
+// within portTitleFrames frames, once without input, when the opening movie
+// plays whole, and once tapping Start from the first frame (--tap start),
+// which skips it: the title screen's menu, which the emulator's runs reach
+// with the same taps within the same budget (tools/emulator.lua's title
+// step).
+const (
+	portTitleFunction = "open_title_update_menu"
+	portTitleFrames   = 9000
+)
 
 // checkPortProgram checks the program of dir. The PS1's RAM must not be
 // executable, which it is in a 32-bit Linux program that does not mark its
@@ -174,25 +186,32 @@ func readPEPortProgram(path string) (map[string]uint32, string, error) {
 // programs: over the synthetic disc the loader's test wrote, whose data are
 // not the game's, where it must stop at the game's main (--stop-at-main), and
 // over the player's disc (scus-94221.bin at the repository's root) when it is
-// there, where it must reach the game's main and then stop where the port
-// says (a trap, a function without a body yet, or the game's first read of
-// the disc, which the port does not give yet). Each stop is status 4.
+// there, where it must reach the game's main and then the title screen's
+// menu (portTitleFunction), where it stops, once through the opening movie
+// and once tapping Start. Each stop is status 4, and is the last of the
+// port's lines.
 func (p project) testPortProgram(dir, target string) error {
 	program := filepath.Join(dir, portProgramName)
 	if !portRunsHere(target) {
 		fmt.Printf("port %s: the program built (%s.exe), to run on its system\n", target, p.relative(program))
 		return nil
 	}
+	// A run's stop is the line that starts with stop and ends with stopEnd.
 	type programRun struct {
-		name, out, reach string
-		args             []string
+		name, out, reach, stop, stopEnd string
+		args                            []string
 	}
-	runs := []programRun{{"the synthetic disc", program + ".synthetic.out", portStopsAtMain,
+	runs := []programRun{{"the synthetic disc", program + ".synthetic.out", portStopsAtMain, portStopsAtMain, "",
 		[]string{"--stop-at-main", filepath.Join(dir, "test", "loader_synthetic.bin")}}}
 	bin := filepath.Join(p.root, targetInput)
 	_, binErr := os.Stat(bin)
 	if binErr == nil {
-		runs = append(runs, programRun{targetInput, program + ".out", portGameStarts, []string{bin}})
+		title := []string{"--stop-at", portTitleFunction, "--frames", strconv.Itoa(portTitleFrames)}
+		stop, stopEnd := "port: the game reaches "+portTitleFunction+" at frame ", ", where --stop-at stops it"
+		runs = append(runs,
+			programRun{targetInput, program + ".out", portGameStarts, stop, stopEnd, append(title, bin)},
+			programRun{targetInput + ", tapping Start", program + ".start.out", portGameStarts, stop, stopEnd,
+				append(append(title[:len(title):len(title)], "--tap", "start"), bin)})
 	}
 	for _, run := range runs {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -213,9 +232,11 @@ func (p project) testPortProgram(dir, target string) error {
 			}
 		}
 		var exit *exec.ExitError
-		if !errors.As(err, &exit) || exit.ExitCode() != 4 || stop < 0 || lines[stop] == portGameStarts {
-			return fmt.Errorf("port %s: the program over %s did not reach \"%s\" and stop with status 4 where the port says (%s): %v",
-				target, run.name, strings.TrimPrefix(run.reach, "port: "), p.relative(run.out), err)
+		if !errors.As(err, &exit) || exit.ExitCode() != 4 || stop < 0 || !strings.HasPrefix(lines[stop], run.stop) ||
+			!strings.HasSuffix(lines[stop], run.stopEnd) {
+			return fmt.Errorf("port %s: the program over %s did not reach \"%s\" and stop with status 4 at \"%s...%s\" (%s): %v",
+				target, run.name, strings.TrimPrefix(run.reach, "port: "), strings.TrimPrefix(run.stop, "port: "),
+				run.stopEnd, p.relative(run.out), err)
 		}
 		words := ""
 		for _, line := range lines[:reached] {

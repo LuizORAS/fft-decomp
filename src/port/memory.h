@@ -22,5 +22,8 @@ int port_memory_init(void);
 void port_memory_add_game_code(const void* start, const void* end);
 /* Copies up to max of the places reported so far and returns their count. */
 int port_memory_reported(uint32_t* places, int max);
+/* Writes size bytes over the program's code at `at` (a run's stop, run.c);
+ * 0 when the system refuses. */
+int port_memory_write_code(void* at, const void* bytes, uint32_t size);
 
 #endif

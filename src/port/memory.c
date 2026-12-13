@@ -566,3 +566,24 @@ int port_memory_reported(uint32_t* places, int max) {
     }
     return reported_count;
 }
+
+int port_memory_write_code(void* at, const void* bytes, uint32_t size) {
+    uintptr_t first = (uintptr_t)at & ~(uintptr_t)(PAGE_BYTES - 1);
+    uintptr_t length = (uintptr_t)at + size - first;
+#ifdef _WIN32
+    DWORD old;
+    if (!VirtualProtect((void*)first, length, PAGE_EXECUTE_READWRITE, &old)) {
+        return 0;
+    }
+    memcpy(at, bytes, size);
+    VirtualProtect((void*)first, length, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), at, size);
+#else
+    if (mprotect((void*)first, length, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
+        return 0;
+    }
+    memcpy(at, bytes, size);
+    mprotect((void*)first, length, PROT_READ | PROT_EXEC);
+#endif
+    return 1;
+}

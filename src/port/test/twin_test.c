@@ -260,7 +260,7 @@ static uint32_t interpret(routine_t* routine, uint32_t a0, uint32_t a1, uint32_t
             reads_rt = function != 8 && function != 9 && word != 0;
         } else if (op == 2 || op == 3 || op == 15) {
             reads_rs = 0;
-        } else if (op == 4 || op == 5 || op == 40 || op == 41 || op == 43) {
+        } else if (op == 4 || op == 5 || op == 40 || op == 41 || op == 42 || op == 43 || op == 46) {
             reads_rt = 1;
         } else if (op == 18) {
             reads_rs = 0;
@@ -449,6 +449,12 @@ static uint32_t interpret(routine_t* routine, uint32_t a0, uint32_t a1, uint32_t
             reg[rt] = *(int16_t*)at(reg[rs] + immediate, 2, pc);
             loaded = rt;
             break;
+        case 34: /* lwl: the word's bytes up to the address, into the register's top ones */
+            shift = (reg[rs] + immediate) & 3;
+            reg[rt] = (reg[rt] & 0x00ffffffu >> shift * 8)
+                | *(uint32_t*)at((reg[rs] + immediate) & ~3u, 4, pc) << (24 - shift * 8);
+            loaded = rt;
+            break;
         case 35: /* lw */
             reg[rt] = *(uint32_t*)at(reg[rs] + immediate, 4, pc);
             loaded = rt;
@@ -461,15 +467,36 @@ static uint32_t interpret(routine_t* routine, uint32_t a0, uint32_t a1, uint32_t
             reg[rt] = *(uint16_t*)at(reg[rs] + immediate, 2, pc);
             loaded = rt;
             break;
+        case 38: /* lwr: the word's bytes from the address, into the register's low ones; after an lwl of the same
+                  * register it reads that one's result, as the R3000 does */
+            shift = (reg[rs] + immediate) & 3;
+            reg[rt] = (reg[rt] & ~(0xffffffffu >> shift * 8))
+                | *(uint32_t*)at((reg[rs] + immediate) & ~3u, 4, pc) >> shift * 8;
+            loaded = rt;
+            break;
         case 40: /* sb */
             *(uint8_t*)at(reg[rs] + immediate, 1, pc) = reg[rt];
             break;
         case 41: /* sh */
             *(uint16_t*)at(reg[rs] + immediate, 2, pc) = reg[rt];
             break;
+        case 42: /* swl: the register's top bytes, into the word's bytes up to the address */
+        {
+            uint32_t* stored = at((reg[rs] + immediate) & ~3u, 4, pc);
+            shift = (reg[rs] + immediate) & 3;
+            *stored = (*stored & (shift == 3 ? 0 : 0xffffff00u << shift * 8)) | reg[rt] >> (24 - shift * 8);
+            break;
+        }
         case 43: /* sw */
             *(uint32_t*)at(reg[rs] + immediate, 4, pc) = reg[rt];
             break;
+        case 46: /* swr: the register's low bytes, into the word's bytes from the address */
+        {
+            uint32_t* stored = at((reg[rs] + immediate) & ~3u, 4, pc);
+            shift = (reg[rs] + immediate) & 3;
+            *stored = (*stored & (shift == 0 ? 0 : 0xffffffffu >> (32 - shift * 8))) | reg[rt] << shift * 8;
+            break;
+        }
         case 50: /* lwc2 */
             Psyz_GteDataWrite(rt, *(uint32_t*)at(reg[rs] + immediate, 4, pc));
             break;
@@ -588,6 +615,26 @@ uint32_t __wrap_SetDispMask(uint32_t mask) {
     return record("SetDispMask", 1, &mask);
 }
 
+static uint32_t as_the_ps1s_function(uint32_t function);
+
+/* PSY-Z's drive, as CdRead2 works it: the command, the byte its parameter
+ * points to (on the stack, the interpreter's or the port's) and whether it
+ * asks a result; and the callbacks it installs, routines of the test. */
+uint32_t __wrap_CdControl(uint32_t command, uint32_t parameter, uint32_t result) {
+    uint32_t words[] = { command, parameter ? *(uint8_t*)(uintptr_t)parameter : 0x100, result != 0 };
+    return record("CdControl", 3, words);
+}
+
+uint32_t __wrap_CdDataCallback(uint32_t callback) {
+    uint32_t word = as_the_ps1s_function(callback);
+    return record("CdDataCallback", 1, &word);
+}
+
+uint32_t __wrap_CdReadyCallback(uint32_t callback) {
+    uint32_t word = as_the_ps1s_function(callback);
+    return record("CdReadyCallback", 1, &word);
+}
+
 /* The game's printf, the test's own outside a comparison. */
 int __wrap_printf(const char* format, ...) {
     va_list arguments;
@@ -678,15 +725,22 @@ enum { FUNCTION_WORDS = 4 };
 static uint32_t function_words[FUNCTION_WORDS];
 static int function_word_count;
 
+/* A routine's address in the port as the PS1's; any other word as it is. */
+static uint32_t as_the_ps1s_function(uint32_t function) {
+    int j;
+    for (j = 0; j < ROUTINES; j++) {
+        if (function == WORD(routines[j].twin)) {
+            return routines[j].address;
+        }
+    }
+    return function;
+}
+
 static void as_the_ps1s(void) {
-    int i, j;
+    int i;
     for (i = 0; i < function_word_count; i++) {
         uint32_t* word = (uint32_t*)(uintptr_t)function_words[i];
-        for (j = 0; j < ROUTINES; j++) {
-            if (*word == WORD(routines[j].twin)) {
-                *word = routines[j].address;
-            }
-        }
+        *word = as_the_ps1s_function(*word);
     }
 }
 
@@ -1814,6 +1868,81 @@ static void test_libgs(int count) {
     }
 }
 
+/* ---- LIBCD's stream ---- */
+
+extern uint32_t g_psyq_cd_stream_ring, g_psyq_cd_stream_ring_sectors, g_psyq_cd_stream_write_index;
+extern uint32_t g_psyq_cd_stream_frame_start_index, g_psyq_cd_stream_read_index, g_psyq_cd_stream_end_frame;
+extern uint32_t g_psyq_cd_stream_frame_callback, g_psyq_cd_stream_frame_dma_pending;
+extern int32_t g_psyq_cd_stream_skip_sector_position;
+extern uint8_t g_psyq_cd_backloc[];
+
+/* A ring of up to 48 sector records of 32 bytes, their data after them, 2016
+ * bytes each, and where the stream's functions leave what they return. */
+enum { STREAM_SECTORS = 48, STREAM_RECORD_BYTES = 32, STREAM_PAYLOAD_BYTES = 2016 };
+#define STREAM_RING ARENA
+#define STREAM_OUT  (ARENA + 0x20000)
+
+/* The frame callback data_ready_callback calls, the same function on both
+ * sides: it counts its calls in the RAM. */
+static void stream_frame_callback(void) {
+    (*(uint32_t*)(uintptr_t)STREAM_OUT)++;
+}
+
+static void stream_called(uint32_t address) {
+    if (address != WORD(stream_frame_callback)) {
+        differs("main.data_ready_callback", "what its words call");
+        return;
+    }
+    stream_frame_callback();
+}
+
+/* A ring of records in every state (StFREE to StLOCK, and one past), of 0
+ * to 8 sectors a frame, its indices anywhere in it. Returns its sectors. */
+static uint32_t random_ring(void) {
+    uint32_t sectors = 1 + below(STREAM_SECTORS), i;
+    fill(STREAM_RING, STREAM_SECTORS * (STREAM_RECORD_BYTES + STREAM_PAYLOAD_BYTES));
+    for (i = 0; i < sectors; i++) {
+        uint16_t* record = (uint16_t*)(uintptr_t)(STREAM_RING + STREAM_RECORD_BYTES * i);
+        record[0] = below(6);
+        record[3] = below(9); /* nSectors */
+    }
+    g_psyq_cd_stream_ring = STREAM_RING;
+    g_psyq_cd_stream_ring_sectors = sectors;
+    g_psyq_cd_stream_write_index = below(sectors);
+    g_psyq_cd_stream_read_index = below(sectors);
+    g_psyq_cd_stream_frame_start_index = below(sectors);
+    g_psyq_cd_stream_end_frame = below(2) ? 0 : any();
+    return sectors;
+}
+
+static void test_stream(int count) {
+    while (count-- > 0) {
+        uint32_t sectors = random_ring(), first = below(sectors);
+        uint32_t payload = STREAM_RING + sectors * STREAM_RECORD_BYTES;
+
+        compare("main.init_ring_status", first, below(sectors - first + 1), 0, 0);
+        compare("main.StClearRing", 0, 0, 0, 0);
+        compare("main.StSetRing", STREAM_RING, 1 + below(STREAM_SECTORS), 0, 0);
+        compare("main.StSetMask", any(), any(), any(), 0);
+        compare_with("main.StSetStream", 0, 5, any(), any(), any(), any(), any());
+        compare("main.StRingStatus", STREAM_OUT, STREAM_OUT + 2, 0, 0);
+        compare_result("main.StGetNext", STREAM_OUT, STREAM_OUT + 4, 0, 0);
+        compare_result("main.StFreeRing",
+            payload + STREAM_PAYLOAD_BYTES * below(sectors) + (below(8) ? 0 : 4 * below(STREAM_PAYLOAD_BYTES / 4)), 0,
+            0, 0);
+        fill(WORD(g_psyq_cd_backloc), 8);
+        g_psyq_cd_stream_skip_sector_position = below(2);
+        compare_result("main.StGetBackloc", STREAM_OUT, 0, 0, 0);
+        g_psyq_cd_stream_frame_callback = below(2) ? WORD(stream_frame_callback) : 0;
+        g_psyq_cd_stream_frame_dma_pending = any();
+        called = stream_called;
+        compare("main.data_ready_callback", 0, 0, 0, 0);
+        called = NULL;
+        compare("main.mem2mem", STREAM_OUT, STREAM_RING + 4 * below(64), below(64), any());
+        compare_result("main.CdRead2", any() & 0x1ff, 0, 0, 0);
+    }
+}
+
 /* ---- the reset ---- */
 
 static int loops;
@@ -1882,6 +2011,12 @@ static void test_reset(void) {
 /* The routines whose twin does something else than their words, or nothing
  * to compare: those of the stack and of $gp, and the empty ones. */
 static const char* const not_compared[] = {
+    /* Their words work the drive's and the DMA's registers, which the port's
+     * forms leave to PSY-Z's drive. */
+    "main.StCdInterrupt",
+    "main.StUnSetRing",
+    "main.dma_execute",
+    "main.psyq_cd_stream_ready_callback",
     /* Their words call the BIOS, which the test does not have. */
     "main.bcopy",
     "main.bzero",
@@ -1998,6 +2133,7 @@ static int run_tests(void) {
     test_font(300 * scale);
     test_font_print(1000 * scale);
     test_libgs(1000 * scale);
+    test_stream(1000 * scale);
     test_threads(&schedulers[0], 1000 * scale);
     test_threads(&schedulers[1], 1000 * scale);
     test_thread_fault();

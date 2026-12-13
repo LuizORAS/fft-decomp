@@ -7,7 +7,10 @@ void StUnSetRing(void) {
     EnterCriticalSection();
     CdDataCallback(0);
     CdReadyCallback(0);
+#ifndef PORT
+    /* The port's drive has no registers. */
     *g_psyq_cd_unset_index_register = 0;
     *g_psyq_cd_unset_request_register = 0;
+#endif
     ExitCriticalSection();
 }
