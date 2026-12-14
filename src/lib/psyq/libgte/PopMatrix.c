@@ -1,11 +1,38 @@
-#include "psx/cpu_return_address_abi.h"
-#include "psx/gte_inline.h"
+#include "psx/gte.h"
 #include "psx/libc.h"
 #include "psx/libgte.h"
+
+/* The port's compiler refuses the MIPS register this header reserves. */
+#ifndef PORT
+#    include "psx/cpu_return_address_abi.h"
+#endif
 
 /* Restore the GTE's rotation matrix and translation from the matrix stack; when it is empty, print a
  * message. */
 void PopMatrix(void) {
+/* The port restores the rotation matrix and translation from the same stack, in the PS1's RAM, and prints the same
+ * message. The rotation matrix goes as the five words of its control registers, the last over the padding after it. */
+#ifdef PORT
+    s32 offset = g_psyq_gte_matrix_stack_offset;
+    MATRIX* frame;
+    u32* rotation;
+    int i;
+
+    if (offset <= 0) {
+        printf(g_psyq_gte_matrix_stack_underflow_message);
+        return;
+    }
+    offset -= 32;
+    g_psyq_gte_matrix_stack_offset = offset;
+    frame = (MATRIX*)((u8*)g_psyq_gte_matrix_stack + offset);
+    rotation = (u32*)frame->m;
+    for (i = 0; i < 5; i++) {
+        Psyz_GteCtrlWrite(PSYQ_GTE_CTRL_R11_R12 + i, rotation[i]);
+    }
+    Psyz_GteCtrlWrite(PSYQ_GTE_CTRL_TRX, frame->t[0]);
+    Psyz_GteCtrlWrite(PSYQ_GTE_CTRL_TRY, frame->t[1]);
+    Psyz_GteCtrlWrite(PSYQ_GTE_CTRL_TRZ, frame->t[2]);
+#else
     /* Fixed scratch registers reproduce the handwritten COP2/ABI allocation. */
     register s32 offset __asm__("$14");
     register MATRIX* frame __asm__("$15");
@@ -45,4 +72,5 @@ restore_frame:
     PSYQ_GTE_CTC2(PSYQ_GTE_CTRL_TRY, second);
     PSYQ_GTE_CTC2(PSYQ_GTE_CTRL_TRZ, third);
     goto* psyq_cpu_return_address;
+#endif
 }

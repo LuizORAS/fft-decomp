@@ -55,7 +55,8 @@ typedef struct callee {
 
 /* One routine: the port's C for it, its address, its words, how many times
  * each ran, what it calls and its constant data, which its words read in the
- * RAM. */
+ * RAM. A routine of words alone (twin NULL) runs where another's words call
+ * it: the port's C for that one does its work. */
 typedef struct routine {
     const char* name;
     uint32_t (*twin)(uint32_t, uint32_t, uint32_t, uint32_t);
@@ -133,6 +134,8 @@ static void fill(uint32_t address, uint32_t bytes) {
 /* ---- the interpreter ---- */
 
 static uint32_t reg[32], hi, lo;
+/* Coprocessor 0's status register, which InitGeom's words read and write. */
+static uint32_t status;
 /* The registers the routine starts with, random but for its arguments. */
 static uint32_t entered[32];
 static const char* running;
@@ -190,8 +193,8 @@ static uint32_t call_native(const callee_t* callee, uint32_t pc) {
 enum { CALLS_DEEP = 8 };
 
 /* Runs routine's words with four arguments; returns $v0. A call to another
- * routine of the table runs that one's words, and a call to the port's
- * function, that function, unless a hook takes the calls (called). */
+ * routine of the table runs that one's words, a call to the port's function
+ * that function, and a hook, when one is set, any other call (called). */
 static uint32_t interpret(routine_t* routine, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
     uint32_t pc = routine->address, next = pc + 4;
     uint32_t loaded = 0; /* the register the previous instruction loads */
@@ -219,7 +222,7 @@ static uint32_t interpret(routine_t* routine, uint32_t a0, uint32_t a1, uint32_t
                 running = routine->name;
                 continue;
             }
-            callee = called == NULL ? callee_at(routine, pc) : NULL;
+            callee = callee_at(routine, pc);
             if (callee != NULL && callee->routine >= 0) {
                 if (depth == CALLS_DEEP) {
                     stops("calls nested too deep", pc);
@@ -262,7 +265,7 @@ static uint32_t interpret(routine_t* routine, uint32_t a0, uint32_t a1, uint32_t
             reads_rs = 0;
         } else if (op == 4 || op == 5 || op == 40 || op == 41 || op == 42 || op == 43 || op == 46) {
             reads_rt = 1;
-        } else if (op == 18) {
+        } else if (op == 16 || op == 18) {
             reads_rs = 0;
             reads_rt = !(word & 0x2000000) && (rs == 4 || rs == 6);
         }
@@ -423,6 +426,17 @@ static uint32_t interpret(routine_t* routine, uint32_t a0, uint32_t a1, uint32_t
             break;
         case 15: /* lui */
             reg[rt] = word << 16;
+            break;
+        case 16: /* mfc0 and mtc0 of the status register */
+            if (rd != 12 || (rs != 0 && rs != 4) || (word & 0x7ff) != 0) {
+                stops("an instruction the interpreter lacks", pc);
+            }
+            if (rs == 0) {
+                reg[rt] = status;
+                loaded = rt;
+            } else {
+                status = reg[rt];
+            }
             break;
         case 18:
             if (word & 0x2000000) { /* a GTE command */
@@ -729,7 +743,7 @@ static int function_word_count;
 static uint32_t as_the_ps1s_function(uint32_t function) {
     int j;
     for (j = 0; j < ROUTINES; j++) {
-        if (function == WORD(routines[j].twin)) {
+        if (routines[j].twin != NULL && function == WORD(routines[j].twin)) {
             return routines[j].address;
         }
     }
@@ -753,6 +767,20 @@ static void place_rodata(const routine_t* routine, int depth) {
     for (i = 0; i < routine->call_count && depth < CALLS_DEEP; i++) {
         if (routine->calls[i].routine >= 0) {
             place_rodata(&routines[routine->calls[i].routine], depth + 1);
+        }
+    }
+}
+
+/* The words some routines keep their return address in around a call
+ * (return_words: InitGeom's to _patch_gte, the matrix stack's to printf).
+ * The port's C, which returns as C does, keeps none: such a word it leaves as
+ * it was reads as the words left it. */
+static void as_the_words_keep_return(void) {
+    const uint32_t* address;
+    for (address = return_words; *address != 0; address++) {
+        uint32_t offset = *address - RAM_ADDR;
+        if (*(uint32_t*)(RAM + offset) == *(uint32_t*)(before + offset)) {
+            *(uint32_t*)(RAM + offset) = *(uint32_t*)(original + offset);
         }
     }
 }
@@ -796,6 +824,7 @@ static void compare_routine(routine_t* routine, uint32_t result, const uint32_t*
     }
     memset((void*)(uintptr_t)(STACK - STACK_BYTES), 0, STACK_BYTES + ARGUMENT_BYTES);
     as_the_ps1s();
+    as_the_words_keep_return();
     read_gte(gte_twin);
     if (memcmp(original, RAM, RAM_BYTES) != 0) {
         differs(routine->name, "the RAM");
@@ -1586,6 +1615,125 @@ static void test_library_math(int count) {
     }
 }
 
+/* LIBGTE's tables, its matrix stack's offset and its 20 entries. */
+extern uint32_t g_psyq_gte_sin_cos_table[];
+extern int16_t g_psyq_gte_sqrt_table[], g_psyq_gte_inv_sqrt_table[];
+extern int32_t g_psyq_gte_matrix_stack_offset;
+
+/* The GTE's data registers at random, but for those that follow from others. */
+static void random_gte_data(void) {
+    int i;
+    for (i = 0; i < GTE_REGISTERS; i++) {
+        if (i != GTE_SXYP && i != GTE_IRGB && i != GTE_ORGB && i != GTE_LZCR) {
+            Psyz_GteDataWrite(i, any());
+        }
+    }
+}
+
+/* A 32-bit vector component: any, past 16 bits or within them, or small. */
+static uint32_t component(void) {
+    switch (below(4)) {
+    case 0:
+        return any();
+    case 1:
+        return (int32_t)any() >> below(32);
+    case 2:
+        return (int16_t)any();
+    default:
+        return around(40);
+    }
+}
+
+/* A component VectorNormal squares without its worker's adds trapping: any
+ * above, its low half within 0x6000 of 0, or small. */
+static uint32_t normal_component(void) {
+    int32_t low = below(3) ? around(0x6000) : around(10);
+    return (below(2) ? any() & 0xffff0000u : 0) | (uint16_t)low;
+}
+
+/* A matrix stack offset the game can hold, a frame's from the empty stack to
+ * the full one, or one past the end PushMatrix (push) or PopMatrix checks. A
+ * frame outside the stack the game never reaches, and the port's C cannot
+ * write there as the words do: its compiler takes the frame to lie within the
+ * stack, and so apart from the offset. */
+static int32_t stack_offset(int push) {
+    if (below(4) == 0) {
+        return push ? 640 + 4 * (int32_t)below(64) : -4 * (int32_t)below(64);
+    }
+    return 32 * (int32_t)below(21);
+}
+
+/* InitGeom's call to _patch_gte, which patches the BIOS's exception handler:
+ * the port has neither, and the test takes it. */
+static unsigned patches;
+
+static void patch_called(uint32_t address) {
+    (void)address;
+    patches++;
+}
+
+static void test_library_gte(int count) {
+    fill(WORD(g_psyq_gte_sin_cos_table), 0x4000);
+    fill((WORD(g_psyq_gte_sqrt_table) & ~3u) - 0x200, 0x400);
+    fill((WORD(g_psyq_gte_inv_sqrt_table) & ~3u) - 0x200, 0x400);
+    while (count-- > 0) {
+        uint32_t a = ARENA + 4 * below(64), b = ARENA + 4 * below(64), c = ARENA + 4 * below(64);
+        uint32_t d = ARENA + 4 * below(64), e = ARENA + 4 * below(64), f = ARENA + 4 * below(64);
+        uint32_t* word = (uint32_t*)(uintptr_t)ARENA;
+        int i;
+
+        fill(ARENA, 0x200);
+        for (i = 0; i < 0x80; i++) {
+            if (below(2)) {
+                word[i] = component();
+            }
+        }
+        random_gte();
+        random_gte_data();
+        compare_result("main.NormalClip", any(), any(), any(), 0);
+        compare_result("main.ReadGeomScreen", 0, 0, 0, 0);
+        compare("main.RotTrans", a, b, c, 0);
+        compare_result("main.RotTransPers", a, b, c, d);
+        compare_with("main.RotTransPers3", 0xffffffffu, 8, a, b, c, d, e, f, ARENA + 4 * below(64), ARENA);
+        compare_with("main.RotTransPers4", 0xffffffffu, 10, a, b, c, d, e, f, ARENA + 4 * below(64),
+            ARENA + 4 * below(64), ARENA + 4 * below(64), ARENA + 4 * below(64));
+        compare("main.SetBackColor", component(), component(), component(), 0);
+        compare("main.SetFarColor", component(), component(), component(), 0);
+        compare("main.SetGeomOffset", component(), component(), 0, 0);
+        compare("main.SetGeomScreen", component(), 0, 0, 0);
+        compare("main.SetRotMatrix", a, 0, 0, 0);
+        compare("main.SetLightMatrix", a, 0, 0, 0);
+        compare("main.SetColorMatrix", a, 0, 0, 0);
+        compare("main.SetTransMatrix", a, 0, 0, 0);
+        compare_result("main.MulMatrix", a, b, 0, 0);
+        compare_result("main.ScaleMatrix", a, b, 0, 0);
+        compare_result("main.TransMatrix", a, b, 0, 0);
+        compare_result("main.ApplyMatrixLV", a, b, c, 0);
+        compare_result("main.RotMatrix", a, b, 0, 0);
+        compare_result("main.SquareRoot0", number(), 0, 0, 0);
+        compare_result("main.SquareRoot12", number(), 0, 0, 0);
+
+        /* A vector of components it can square, or 0 at times. */
+        for (i = 0; i < 3; i++) {
+            ((uint32_t*)(uintptr_t)a)[i] = below(16) ? normal_component() : 0;
+        }
+        compare_result("main.VectorNormal", a, b, 0, 0);
+
+        g_psyq_gte_matrix_stack_offset = stack_offset(1);
+        compare("main.PushMatrix", 0, 0, 0, 0);
+        g_psyq_gte_matrix_stack_offset = stack_offset(0);
+        compare("main.PopMatrix", 0, 0, 0, 0);
+
+        patches = 0;
+        called = patch_called;
+        compare("main.InitGeom", 0, 0, 0, 0);
+        called = NULL;
+        if (patches != 1) {
+            differs("main.InitGeom", "its call to _patch_gte");
+        }
+    }
+}
+
 static void test_library_primitives(int count) {
     static const char* const setters[] = { "main.SetPolyF3", "main.SetPolyFT3", "main.SetPolyG3", "main.SetPolyGT3",
         "main.SetPolyF4", "main.SetPolyFT4", "main.SetPolyG4", "main.SetPolyGT4", "main.SetSprt8", "main.SetSprt16",
@@ -1835,7 +1983,13 @@ static void test_libgs(int count) {
         compare("world.GsDefDispBuff", below(1024), below(512), below(1024), below(512));
         compare("world.GsSwapDispBuff", 0, 0, 0, 0);
         compare("world.GsInit3D", 0, 0, 0, 0);
+        patches = 0;
+        called = patch_called;
         compare_with("world.GsInitGraph", 0, 5, 1 + below(1024), 1 + below(512), below(0x40), below(2), below(2));
+        called = NULL;
+        if (patches != 1) {
+            differs("world.GsInitGraph", "its call to _patch_gte, through InitGeom");
+        }
         compare_with("world.GsInitGraph2", 0, 5, 1 + below(1024), 1 + below(512), below(0x40), below(2), below(2));
 
         /* A TIM's header, with or without its CLUT, its blocks in the arena. */
@@ -2043,6 +2197,10 @@ static const struct unreachable {
     /* The shift left for a scale of 0 or more: Lzc counts 1 to 32 bits, so
      * the scale stays below 0. */
     { "main.csqrt", 3 },
+    /* The second shift of a positive component's high bits, for each of
+     * the three: the delay slot of the branch on its sign shifts them, and
+     * the branch jumps past this one. */
+    { "main.ApplyMatrixLV", 3 },
 };
 
 static int listed(const char* name, const char* const* list, size_t count) {
@@ -2129,6 +2287,7 @@ static int run_tests(void) {
     test_copies(200 * scale);
     test_texts(200 * scale);
     test_library_math(2000 * scale);
+    test_library_gte(2000 * scale);
     test_library_primitives(300 * scale);
     test_font(300 * scale);
     test_font_print(1000 * scale);

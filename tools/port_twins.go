@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -51,7 +52,9 @@ func portReplacesAssembly(source []byte) bool {
 
 // portRoutine is what the twin test compares: the words of a routine at addr
 // on the PS1 and the port's function of that name, what the routine calls,
-// and its constant data (a switch's table), rodata at rodataAddr.
+// and its constant data (a switch's table), rodata at rodataAddr. A routine
+// of words alone has no function of the port: another's words call it
+// (portCalledWords).
 type portRoutine struct {
 	name       string
 	addr       uint32
@@ -59,6 +62,7 @@ type portRoutine struct {
 	calls      []portRoutineCall
 	rodataAddr uint32
 	rodata     []byte
+	wordsOnly  bool
 }
 
 // portRoutineCall is a function a routine calls, at addr on the PS1 and
@@ -91,7 +95,10 @@ func portTwinCode(prefix string, routines []portRoutine) []byte {
 		out.WriteString("\n")
 	}
 	for index, routine := range routines {
-		fmt.Fprintf(&out, "\nuint32_t twin_%d(uint32_t, uint32_t, uint32_t, uint32_t) __asm__(%s);\n", index, cStringLiteral(prefix+routine.name))
+		out.WriteString("\n")
+		if !routine.wordsOnly {
+			fmt.Fprintf(&out, "uint32_t twin_%d(uint32_t, uint32_t, uint32_t, uint32_t) __asm__(%s);\n", index, cStringLiteral(prefix+routine.name))
+		}
 		fmt.Fprintf(&out, "static const uint32_t words_%d[] = {", index)
 		for offset := 0; offset+4 <= len(routine.text); offset += 4 {
 			separator := " "
@@ -124,6 +131,11 @@ func portTwinCode(prefix string, routines []portRoutine) []byte {
 			out.WriteString("};\n")
 		}
 	}
+	out.WriteString("\n/* The words the routines keep their return address in, and 0. */\nstatic const uint32_t return_words[] = {")
+	for _, addr := range portReturnWords(routines) {
+		fmt.Fprintf(&out, " 0x%08x,", addr)
+	}
+	out.WriteString(" 0 };\n")
 	fmt.Fprintf(&out, "\nstatic routine_t routines[%d] = {\n", len(routines))
 	for index, routine := range routines {
 		calls, rodata := "NULL, 0", "0, NULL, 0"
@@ -133,11 +145,120 @@ func portTwinCode(prefix string, routines []portRoutine) []byte {
 		if len(routine.rodata) > 0 {
 			rodata = fmt.Sprintf("0x%08x, rodata_%d, %d", routine.rodataAddr, index, len(routine.rodata))
 		}
-		fmt.Fprintf(&out, "    {%s, twin_%d, 0x%08x, %d, words_%d, hits_%d, %s, %s},\n",
-			cStringLiteral(routine.name), index, routine.addr, len(routine.text)/4, index, index, calls, rodata)
+		twin := fmt.Sprintf("twin_%d", index)
+		if routine.wordsOnly {
+			twin = "NULL"
+		}
+		fmt.Fprintf(&out, "    {%s, %s, 0x%08x, %d, words_%d, hits_%d, %s, %s},\n",
+			cStringLiteral(routine.name), twin, routine.addr, len(routine.text)/4, index, index, calls, rodata)
 	}
 	out.WriteString("};\n")
 	return out.Bytes()
+}
+
+// portReturnWords returns the words of the RAM the routines keep their return
+// address in around a call (InitGeom's to _patch_gte, the matrix stack's to
+// printf): a store of $ra through a register an earlier lui of the routine
+// set, sorted.
+func portReturnWords(routines []portRoutine) []uint32 {
+	seen := map[uint32]bool{}
+	var words []uint32
+	for _, routine := range routines {
+		for offset := 0; offset+4 <= len(routine.text); offset += 4 {
+			word := binary.LittleEndian.Uint32(routine.text[offset:])
+			base := word >> 21 & 31
+			if word>>26 != 43 || word>>16&31 != 31 || base == 29 {
+				continue
+			}
+			for back := offset - 4; back >= 0; back -= 4 {
+				earlier := binary.LittleEndian.Uint32(routine.text[back:])
+				if earlier>>26 == 15 && earlier>>16&31 == base {
+					addr := earlier<<16 + uint32(int32(int16(word)))
+					if !seen[addr] {
+						seen[addr] = true
+						words = append(words, addr)
+					}
+					break
+				}
+			}
+		}
+	}
+	slices.Sort(words)
+	return words
+}
+
+// portCalls returns the addresses text, at addr, calls with jal, and whether
+// it leaves otherwise than by those calls and its return: through a register
+// (jalr, or jr of another register than $ra) or by a jump out of it.
+func portCalls(addr uint32, text []byte) ([]uint32, bool) {
+	var targets []uint32
+	leaves := false
+	end := addr + uint32(len(text))
+	for offset := 0; offset+4 <= len(text); offset += 4 {
+		word := binary.LittleEndian.Uint32(text[offset:])
+		target := (addr+uint32(offset)+4)&0xf0000000 | (word&0x3ffffff)<<2
+		switch {
+		case word>>26 == 3:
+			targets = append(targets, target)
+		case word>>26 == 2:
+			leaves = leaves || target < addr || target >= end
+		case word>>26 == 0 && (word&63 == 9 || word&63 == 8 && word>>21&31 != 31):
+			leaves = true
+		}
+	}
+	return targets, leaves
+}
+
+// portCalledWords adds to routines, the first twins of them those of twins,
+// the routines of their modules that a twin's words call and its copy does
+// not, as VectorNormal's worker, whose work the port's C does itself: each
+// runs as its words where the twin's words call it, and the test covers it
+// there. It adds only one that calls nothing and returns by itself: a hook
+// of the test takes the call to one that calls (InitGeom's _patch_gte, which
+// works the BIOS), and one that leaves otherwise is not added (printf, a jump
+// into the BIOS: dma_execute's words call it, and the test does not run
+// them).
+func (p project) portCalledWords(resolver symbolResolver, twins []portTwin, routines []portRoutine) ([]portRoutine, error) {
+	added := map[*functionSpec]int{}
+	for i, twin := range twins {
+		bound := map[uint32]bool{}
+		for _, call := range routines[i].calls {
+			bound[call.addr] = true
+		}
+		targets, _ := portCalls(routines[i].addr, routines[i].text)
+		for _, target := range targets {
+			callee := twin.module.functionAt(target)
+			if bound[target] || callee == nil {
+				continue
+			}
+			bound[target] = true
+			index, ok := added[callee]
+			if !ok {
+				sections, err := p.compileFunction(resolver, twin.module, callee, filepath.Join(p.workDir("twins"), twin.module.ID))
+				if err != nil {
+					return nil, fmt.Errorf("%s %s: %w", twin.module.ID, callee.Name, err)
+				}
+				text := sections[".text"]
+				if len(text) != callee.Size || shortHash(text) != callee.Hash {
+					return nil, fmt.Errorf("%s %s does not build to the original routine: make check MODULE=%s", twin.module.ID, callee.Name, twin.module.ID)
+				}
+				index = -1
+				if calls, leaves := portCalls(callee.Addr, text); len(calls) == 0 && !leaves {
+					index = len(routines)
+					routine := portRoutine{name: qualifiedName(twin.module.ID, callee.Name), addr: callee.Addr, text: text, wordsOnly: true}
+					if len(callee.Rodata) == 1 {
+						routine.rodataAddr, routine.rodata = callee.Rodata[0].Addr, sections[".rodata"]
+					}
+					routines = append(routines, routine)
+				}
+				added[callee] = index
+			}
+			if index >= 0 {
+				routines[i].calls = append(routines[i].calls, portRoutineCall{target, index, callee.Name})
+			}
+		}
+	}
+	return routines, nil
 }
 
 // gteOperations is the source of the GTE operations' functions, which the
@@ -216,6 +337,10 @@ func (p project) testPortTwins(config *projectConfig, dir, target string, link *
 			routine.rodataAddr, routine.rodata = twin.f.Rodata[0].Addr, sections[".rodata"]
 		}
 		routines = append(routines, routine)
+	}
+	routines, err := p.portCalledWords(resolver, link.twins, routines)
+	if err != nil {
+		return fmt.Errorf("port %s: %w", target, err)
 	}
 	operations, err := p.portGTEOperations()
 	if err != nil {

@@ -41,6 +41,7 @@
 #define PSYQ_GTE_DATA_VXY2            4
 #define PSYQ_GTE_DATA_VZ2             5
 #define PSYQ_GTE_DATA_OTZ             7
+#define PSYQ_GTE_DATA_IR0             8
 #define PSYQ_GTE_DATA_IR1             9
 #define PSYQ_GTE_DATA_IR2             10
 #define PSYQ_GTE_DATA_IR3             11

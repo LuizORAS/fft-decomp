@@ -528,8 +528,9 @@ with both discs byte-identical. The PS1 commands refuse the port edition;
   hardware, the BIOS and the system; of their sources the port compiles only
   the code that computes or fills memory and reaches the hardware through
   PSY-Z's functions (`portPsyqSources` in `tools/port.go`: the primitives,
-  LIBGS, the GTE's arithmetic, the font, `bcopy`, `bzero` and LIBCD's
-  stream, the ring `CdRead2` fills from PSY-Z's drive), whose bytes
+  LIBGS, every function of LIBGTE the game calls, on PSY-Z's GTE, the font,
+  `bcopy`, `bzero` and LIBCD's stream, the ring `CdRead2` fills from PSY-Z's
+  drive), whose bytes
   the PS1 build proves, each under `PORT` where it reaches the hardware or
   the BIOS itself. `make build EDITION=port` compares, for each target, the
   layout of each type both `include/psx` and PSY-Z's headers define, field by
@@ -593,9 +594,11 @@ with both discs byte-identical. The PS1 commands refuse the port edition;
   routine does on the PS1 (the stack's, the reset's), does nothing or calls
   the BIOS (`bcopy`, `bzero`) is listed there instead. The test compares the
   libraries' C the port compiles in the same way: a call to another routine
-  of the test runs that one's words, a call to the port's function runs it
-  on both sides, and one that needs PSY-Z's GPU or the console is recorded,
-  and both sides must make the same. The routine's "Hand-written assembly" entry ends
+  of the test runs that one's words, as does a call to one whose work the
+  port's C does itself (VectorNormal's worker, whose vector comes and goes
+  in registers), a call to the port's function runs it on both sides, and
+  one that needs PSY-Z's GPU or the console is recorded, and both sides must
+  make the same. The routine's "Hand-written assembly" entry ends
   "Fixed under `PORT`", which `make check-config` checks.
 - A C function that holds MIPS instructions (`__asm__`) has the port's C
   beside them under `PORT`, and the twin test covers it in the same way. The

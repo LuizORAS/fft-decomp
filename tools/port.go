@@ -71,10 +71,20 @@ var portPsyqSources = []string{
 	"libcd/StGetNext.c", "libcd/StRingStatus.c", "libcd/StSetMask.c", "libcd/StSetRing.c", "libcd/StSetStream.c",
 	"libcd/StUnSetRing.c", "libcd/data_ready_callback.c", "libcd/dma_execute.c", "libcd/init_ring_status.c",
 	"libcd/mem2mem.c", "libcd/psyq_cd_stream_ready_callback.c",
-	// LIBGTE's arithmetic, on the PS1's tables.
-	"libgte/Lzc.c", "libgte/MulMatrix0.c", "libgte/MulMatrix2.c", "libgte/RotTransSV.c", "libgte/ScaleMatrixL.c",
-	"libgte/csqrt.c", "libgte/psyq_gte_csqrt_kernel.c", "libgte/ratan2.c", "libgte/rcos.c", "libgte/rsin.c",
-	"libgte/sin_1.c",
+	// LIBGTE: every function the game calls, and what those call, on the
+	// PS1's tables and matrix stack, each GTE command on PSY-Z's GTE.
+	// VectorNormal's port form does its worker's work, as the worker
+	// (psyq_gte_normalize_register_vector) takes and gives its vector in
+	// registers C has not.
+	"libgte/ApplyMatrixLV.c", "libgte/InitGeom.c", "libgte/Lzc.c", "libgte/MulMatrix.c", "libgte/MulMatrix0.c",
+	"libgte/MulMatrix2.c", "libgte/NormalClip.c", "libgte/PopMatrix.c", "libgte/PushMatrix.c",
+	"libgte/ReadGeomScreen.c", "libgte/RotMatrix.c", "libgte/RotTrans.c", "libgte/RotTransPers.c",
+	"libgte/RotTransPers3.c", "libgte/RotTransPers4.c", "libgte/RotTransSV.c", "libgte/ScaleMatrix.c",
+	"libgte/ScaleMatrixL.c", "libgte/SetBackColor.c", "libgte/SetColorMatrix.c", "libgte/SetFarColor.c",
+	"libgte/SetGeomOffset.c", "libgte/SetGeomScreen.c", "libgte/SetLightMatrix.c", "libgte/SetRotMatrix.c",
+	"libgte/SetTransMatrix.c", "libgte/SquareRoot0.c", "libgte/SquareRoot12.c", "libgte/TransMatrix.c",
+	"libgte/VectorNormal.c", "libgte/csqrt.c", "libgte/psyq_gte_csqrt_kernel.c", "libgte/ratan2.c", "libgte/rcos.c",
+	"libgte/rsin.c", "libgte/sin_1.c",
 	// The C library's copies, which the system's lacks on Windows.
 	"libapi/bcopy.c", "libapi/bzero.c",
 }

@@ -8,6 +8,8 @@ func TestPortTwinCode(t *testing.T) {
 			{0x80067010, 1, "battle.sound_queue"}, {0x80023bb4, -1, "AddPrim"}, {0x80023c00, -1, "memset"}},
 			rodataAddr: 0x80010570, rodata: []byte{0x10, 0x70, 0x06, 0x80, 0x18}},
 		{name: "battle.sound_queue", addr: 0x80067010, text: []byte{1, 2, 3, 4}},
+		// lui $at, 0x8003; sw $ra, -0x4428($at)
+		{name: "main.worker", addr: 0x80067020, text: []byte{3, 0x80, 1, 0x3c, 0xd8, 0xbb, 0x3f, 0xac}, wordsOnly: true},
 	}
 	got := string(portTwinCode("_", routines))
 	want := `/* Written by make build EDITION=port: the words of each routine as the PS1
@@ -38,13 +40,59 @@ static const uint32_t words_1[] = {
 };
 static uint32_t hits_1[1];
 
-static routine_t routines[2] = {
+static const uint32_t words_2[] = {
+    0x3c018003, 0xac3fbbd8,
+};
+static uint32_t hits_2[2];
+
+/* The words the routines keep their return address in, and 0. */
+static const uint32_t return_words[] = { 0x8002bbd8, 0 };
+
+static routine_t routines[3] = {
     {"battle_first", twin_0, 0x80067000, 2, words_0, hits_0, calls_0, 3, 0x80010570, rodata_0, 5},
     {"battle.sound_queue", twin_1, 0x80067010, 1, words_1, hits_1, NULL, 0, 0, NULL, 0},
+    {"main.worker", NULL, 0x80067020, 2, words_2, hits_2, NULL, 0, 0, NULL, 0},
 };
 `
 	if got != want {
 		t.Fatalf("twin_code.h:\n%s", got)
+	}
+}
+
+func TestPortCalls(t *testing.T) {
+	words := func(list ...uint32) []byte {
+		var text []byte
+		for _, word := range list {
+			text = append(text, byte(word), byte(word>>8), byte(word>>16), byte(word>>24))
+		}
+		return text
+	}
+	const (
+		jal      = 0x0c000000 | 0x8001c0c4>>2&0x3ffffff // jal 0x8001c0c4
+		jrRA     = 0x03e00008
+		jrT2     = 0x01400008
+		jalrT9   = 0x0320f809
+		jInside  = 0x08000000 | 0x80067004>>2&0x3ffffff
+		jOutside = 0x08000000 | 0x80067100>>2&0x3ffffff
+	)
+	for _, test := range []struct {
+		text    []byte
+		targets int
+		leaves  bool
+	}{
+		{words(jal, 0, jrRA, 0), 1, false},
+		{words(jInside, 0, jrRA, 0), 0, false},
+		{words(jOutside, 0), 0, true},
+		{words(jrT2, 0), 0, true},
+		{words(jalrT9, 0, jrRA, 0), 0, true},
+	} {
+		targets, leaves := portCalls(0x80067000, test.text)
+		if len(targets) != test.targets || leaves != test.leaves {
+			t.Errorf("portCalls(% x) = %x, %v", test.text, targets, leaves)
+		}
+		if len(targets) == 1 && targets[0] != 0x8001c0c4 {
+			t.Errorf("portCalls(% x) calls %#x", test.text, targets[0])
+		}
 	}
 }
 
