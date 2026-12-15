@@ -2,8 +2,9 @@
 #define PORT_RUN_H
 /* A run's script, from the program's options (main.c): the function where it
  * stops, the frames the game may show, the buttons it taps on the first pad,
- * as the emulator's runs tap them (tools/emulator.lua), and the file where it
- * writes the picture the TV shows when it ends. */
+ * as the emulator's runs tap them (tools/emulator.lua), the steps of a route
+ * as the smoke's sessions take them (tools/smoke.lua), and the files where it
+ * writes the picture the TV shows. */
 
 /* Stops the program where the game calls the function `name`, a function
  * row's name or MODULE.NAME, with status 4 (port_trap). Returns 0, or -1 when
@@ -30,7 +31,31 @@ void port_run_set_shot(const char* file);
  * nothing, save the reason when it cannot. */
 void port_run_shot(void);
 
-/* Starts the script: from here each frame the game shows counts. */
-void port_run_start(void);
+/* Adds a step to the route: `step` is FUNCTION:BUTTONS:FRAMES, where
+ * FUNCTION is a function row's name or MODULE.NAME that names one function
+ * (none: the step is reached at once) and BUTTONS a comma-separated list as
+ * port_run_tap takes it. From the step's first frame the pad taps BUTTONS
+ * until the game calls FUNCTION, then is released for FRAMES frames; then
+ * the step's picture (port_run_set_shots) and the next step. The run ends
+ * with status 4 (port_trap) when the last step ends. Returns 0, or -1 with
+ * the reason printed. */
+int port_run_add_step(const char* step);
+
+/* Writes each step's picture, the TV's at its end, to dir/step-NN.png, NN
+ * its number from 01. */
+void port_run_set_shots(const char* dir);
+
+/* On each turn of a player's unit the pad walks the turn menu to Wait and
+ * chooses it, as the smoke's Orbonne session does. */
+void port_run_set_battle_wait(void);
+
+/* The battle's first effect request plays the effect of `ability`, an id as
+ * strtoul reads it (the smoke plays Cure 4's, 0x004, to run an effect file's
+ * code). Returns 0, or -1 with the reason printed. */
+int port_run_set_battle_effect(const char* ability);
+
+/* Starts the script: from here each frame the game shows counts. Returns 0,
+ * or -1 with the reason printed. */
+int port_run_start(void);
 
 #endif

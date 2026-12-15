@@ -52,17 +52,26 @@ const (
 // screen.
 const portTitleShot = "new-game/01-title.png"
 
-// portTitleReference is the emulator's picture of the title screen's menu on
-// the disc of the PS1 edition the port edition builds with PORT added (the
-// one whose options are the port's but PORT), which make smoke
-// EDITION=<that edition> writes; "" when no PS1 edition has those options.
-func (p project) portTitleReference(config *projectConfig, port *buildEdition) string {
+// portSmokeDir is where make smoke EDITION=<that edition> writes the
+// emulator's pictures of the disc of the PS1 edition the port edition builds
+// with PORT added (the one whose options are the port's but PORT); "" when
+// no PS1 edition has those options.
+func (p project) portSmokeDir(config *projectConfig, port *buildEdition) string {
 	for _, edition := range config.Editions.Editions {
 		if !slices.Contains(edition.Options, portOption) &&
 			len(edition.Options) == len(port.Options)-1 &&
 			!slices.ContainsFunc(edition.Options, func(option string) bool { return !slices.Contains(port.Options, option) }) {
-			return filepath.Join(p.root, "build", edition.Name, "smoke", filepath.FromSlash(portTitleShot))
+			return filepath.Join(p.root, "build", edition.Name, "smoke")
 		}
+	}
+	return ""
+}
+
+// portTitleReference is the emulator's picture of the title screen's menu
+// (portSmokeDir's); "" when there is none.
+func (p project) portTitleReference(config *projectConfig, port *buildEdition) string {
+	if dir := p.portSmokeDir(config, port); dir != "" {
+		return filepath.Join(dir, filepath.FromSlash(portTitleShot))
 	}
 	return ""
 }

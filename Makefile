@@ -265,6 +265,10 @@ smoke: ## Boot the original and the shifted test disc in PCSX-Redux and pass eac
 
 # SAVES is mounted read-only for scenario prepare, which checks the save a
 # scenario names; the emulator's sha256 is part of each cached situation's key.
+.PHONY: port-route
+port-route: port-image ## Run the native port's program over scus-94221.bin along make smoke's route as far as it goes, a new game to the save on a memory card image, then Continue to Gariland's deployment, after make build EDITION=port; compare its title and first battle pictures with make smoke EDITION=dc's pixel for pixel and print how far the others are (about 5 minutes; output, pictures and card in build/port/linux32/route)
+	@$(PORT_TOOLS) port-route
+
 .PHONY: scenario
 scenario: DOCKER_VOLUMES = --volume "$(abspath $(SAVES)):/saves:ro"
 scenario: ## Run tools/scenarios/NAME.lua in PCSX-Redux on the original and the Developer's Cut disc, after make build EDITION=dc (PCSX_REDUX=path; SAVES=dir holds its memory card save, default ~/fft-saves; CACHE=0 runs its setup again; logs, screenshots and cached situations in build/scenarios)

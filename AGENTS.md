@@ -130,6 +130,7 @@ make twins [MODULE=x]      # group functions identical under renames across modu
 make trial TWINS=t0001     # compile each twin's source at the others' entries (or MODULE ENTRY SOURCE)
 make unit-check [MODULE=x] # compile each original translation unit whole from its members' sources
 make smoke                 # boot the original and the shifted test disc in PCSX-Redux (PCSX_REDUX=path) from tools/smoke.lua: a new game through Orbonne (ATTACK.OUT, an effect file's code) to the save screen, then Continue through Gariland to the world map's formation screen, each checkpoint checking the code in RAM; logs and screenshots in build/smoke, about 50 minutes (after make build and make build SHIFT=16); EDITION=dc boots the Developer's Cut disc alone, in build/dc/smoke, about 25 minutes (after make build EDITION=dc)
+make port-route            # after make build EDITION=port: the linux32 program over scus-94221.bin takes make smoke's route as far as the port goes, a new game through Orbonne (Wait on each turn, Cure 4's effect file) to the save on a memory card image, then Continue from it to Gariland's deployment; the title's and the first battle's pictures must equal make smoke EDITION=dc's, the others print how many pixels differ (the port's CD loads faster, so its battles part from the emulator's); about 5 minutes, outside CI; output, pictures and card in build/port/linux32/route
 make scenario NAME=x       # run tools/scenarios/x.lua in PCSX-Redux on the original and the Developer's Cut disc (after make build EDITION=dc): from a memory card save in SAVES (default ~/fft-saves, never committed) to a situation, then compare the values it reads with what each disc expects; a passing run caches the situation as that disc's savestate in build/scenarios (CACHE=0 runs the setup again); PCSX-Redux 30177 (2026-11-02) loads these savestates, the build of 2026-10-03 crashes on them
 make reloc-check [MODULE=x] # fail on a data word that looks like a RAM address or a disc sector and is neither relocation, disc or ram word nor value, and on a RAM address split over two instructions outside code; link each module twice shifted to check every changed word, and list the findings in build/reloc-check (needs the BIN)
 make diff FUNC=f           # compare one function with the original bytes (needs the BIN)
@@ -645,7 +646,20 @@ with both discs byte-identical. The PS1 commands refuse the port edition;
   each held 4 frames of every 24, as `make smoke` taps them, and `--shot
   FILE` writes, where the run ends with status 4 or 5, the picture the TV
   shows (the display area of the VRAM) as PNG; an option it cannot take
-  ends it with status 2.
+  ends it with status 2. A route takes `make smoke`'s steps: each `--step
+  FUNCTION:BUTTONS:FRAMES` taps BUTTONS until the game calls FUNCTION
+  (none: at once), then releases the pad for FRAMES frames, and the last
+  step's end is status 4; `--shots DIR` writes each step's picture there,
+  `--battle-wait` walks each turn menu of a player's unit to Wait and
+  `--battle-effect ID` makes the first effect request play ability ID's, as
+  the smoke's Orbonne session does. The steps reach the game's functions
+  through hooks over their first bytes, written for 32-bit x86.
+- `--card1 FILE` and `--card2 FILE` put a memory card image in a port, the
+  whole 128 KiB card as emulators keep it (`.mcd`), formatted when FILE does
+  not exist; our fork's BIOS file calls and the card's raw sectors work on
+  its directory and blocks, laid out as a card's, and write each change to
+  FILE. Without one, a port's card is a
+  directory, PSY-Z's `bu00` or `bu10`.
 
 ## Matching levers
 

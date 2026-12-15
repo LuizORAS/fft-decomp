@@ -832,6 +832,17 @@ An entry an edition changes keeps describing the retail code and ends with
   Fixed under `FIX_BUGS`: they test the size before the end of the arena and mark
   pages only after claiming a free record, so a full set of records waits with
   nothing marked.
+- `battle_unit_clear_status_staging_data` writes through
+  `g_battle_unit_status_staging_data`, which is 0 in `BATTLE.BIN` until
+  `battle_unit_update_staged_status_data` sets it, and `script_execute_event`
+  clears before it stages. The first event after BATTLE loads (the port meets one
+  at Orbonne's start) writes zeros over kernel RAM `0x39c`-`0x3c5`. WORLD's copy
+  does the same in `world_script_execute_event`, its pointer also 0 in
+  `WORLD.BIN` (read in the code; the port's route runs no WORLD event).
+- `battle_unit_init` ends by reading the unit's `stats->equipment` (right-hand
+  weapon) and `stats->battle_id`, also for a unit with no battle record: the port
+  meets `stats` NULL in the events after Orbonne's battle, and both reads come
+  from kernel RAM (`0x1d`, `0x18a`).
 
 ## Calls that disagree with the callee
 
@@ -845,7 +856,8 @@ written that way.
   assignments erase their function types.
 - `world_text_bind_section_data` has no return statement;
   `world_card_build_save_slot_description` uses the job-name pointer it leaves in
-  `$v0`, which a native build must return.
+  `$v0`, which a native build must return. Fixed under `PORT`: the function
+  returns the address each case binds.
 - `src/world/world_menu_resize_parent_entry_to_digits.c`: calls
   `text_count_decimal_digits` with no argument; the callee reads a stale
   `$a0`. Nothing calls the function itself.
