@@ -7,9 +7,11 @@ assembly, which are `.s` files that assemble to them. The build without an
 edition is that original disc, byte for byte, and stays so. The same source
 also builds editions (`target/editions.yaml`): the Developer's Cut
 (`EDITION=dc`) changes retail behavior behind options, each change beside the
-original code it replaces. The work now is making the C better (names, types,
-structure) without changing a byte of the original, and adding changes under
-the rules of "Changes under an option".
+original code it replaces, and the Enhanced Edition (`port`) builds the
+Developer's Cut as a native program for other machines. The work now is making
+the C better (names, types, structure) without changing a byte of the
+original, adding changes under the rules of "Changes under an option", and the
+port under the rules of "The port".
 
 ## Linked libraries
 
@@ -65,20 +67,23 @@ remain excluded. Never modify `meta/`.
 
 | Path | Contents |
 |---|---|
-| `src/<module>/` | One C file per function, named after it (a `.s` file for an original hand-written routine) |
+| `src/<module>/` | One C file per function, named after it (a `.s` file for an original hand-written routine, with the C twin only the port compiles beside it) |
 | `src/shared/<subsystem>/` | Proven shared implementations: one source compiled at every original entry that runs it, bound per module with `source:` and `source_symbol` in `target/` |
 | `src/lib/psyq/<library>/`, `src/lib/suzuki/` | Byte-exact library reconstructions, registered with explicit `source:` paths in their original module |
-| `include/fft/` | Module headers (`main.h`, `world.h`, `wldcore.h`, `open.h`, `effect.h`, `event_<overlay>.h`), BATTLE's subsystem headers (`battle_<subsystem>.h`, all included by `battle.h`) and shared type headers (`data.h`, `gfx.h`, `map.h`, `memory.h`, `menu.h`, `menu_script.h`, `script.h`, `sound.h`, `thread.h`, `unit.h`), plus `disc.h` and `ram.h`, generated from `target/disc.yaml` and `target/ram.yaml` |
+| `src/port/` | The native port's CMake project (`CMakeLists.txt`), a toolchain file per target (`cmake/`), its platform layer (the program's `main.c`, the game's reset, `reset.c`, and threads, `threads.c`, the PS1's memory, `memory.c`, and the loader of the player's disc, `loader.c` with `disc.c` and `sha256.c`) and the platform's tests (`test/`) |
+| `include/fft/` | Module headers (`main.h`, `world.h`, `wldcore.h`, `open.h`, `effect.h`, `event_<overlay>.h`), BATTLE's subsystem headers (`battle_<subsystem>.h`, all included by `battle.h`) and shared type headers (`data.h`, `gfx.h`, `map.h`, `memory.h`, `menu.h`, `menu_script.h`, `script.h`, `sound.h`, `thread.h`, `unit.h`), plus `disc.h` and `ram.h`, generated from `target/disc.yaml` and `target/ram.yaml`, and `port.h`, what the port's platform gives the game's code |
 | `include/psx/` | Psy-Q SDK, library and PS1 hardware declarations (keep SDK names and signatures) |
 | `target/*.yaml` | Every disc module: functions with hashes, data names, libraries, regions |
 | `target/disc.yaml` | The disc's file system: every directory, file and dummy at its sector, with sizes and dates, never bytes |
 | `target/ram.yaml` | The RAM the modules load into: each window with its modules and what bounds it, and the windows resident together |
 | `target/editions.yaml` | The build options sources test with `#ifdef` and the editions that combine them; the build without an edition is the original disc |
 | `target/edits.yaml` | The bytes an option changes in place in a module's data or a disc file, each with the hash of the original bytes it replaces |
+| `target/port.yaml` | The C sources the native port cannot compile yet, each with the reason |
 | `tools/` | Go tooling (its own module), rebuilt from the working tree on every `make` call, and the emulator scripts of `make smoke` and `make scenario`: what their runs share (`emulator.lua`), their own (`smoke.lua`, `scenario.lua`), the scenarios (`scenarios/`) and the runner (`emulator.sh`) |
 | `QUIRKS.md` | Index of retail bugs and code that looks wrong on purpose |
 | `CODEBASE.md` | Architecture guide: disc modules, boot and game loop, engine services, how to find things |
 | `docs/` | Hand-written mechanic pages and guides; `make map` copies them into the map vault |
+| `external/psyz` | Our fork of PSY-Z, the Psy-Q SDK's interface for other machines: a git submodule only the port builds; of its own submodules it needs `external/SDL` |
 | `build/` | Ignored: extracted disc, caches, outputs, scratch work |
 
 | Module | File | Load | Role |
@@ -109,6 +114,7 @@ make check [MODULE=x]      # compile and compare with target/ hashes; no BIN nee
 make build [MODULE=x]      # link each module whole from its objects and the bytes between them, taking each name another module places from that module's link (a second pass); compare with the original file (function hashes without the BIN, the data bytes then zeros); fail on an image past its RAM window and print each window's room; every module with the BIN also builds the disc in build/disc and checks its sha256
 make build SHIFT=16        # a test disc in build/shift: every module's image opens 16 bytes (break instructions) at its start, MAIN pads to whole sectors and a file that outgrows its sectors moves; fail on a word that changed unexplained (needs the BIN)
 make build EDITION=dc      # an edition of target/editions.yaml (dc: the Developer's Cut): every source preprocessed with its options (-DFIX_BUGS ...), outputs and disc under build/dc; build and check run its change guard first, and build moves everything after a changed function that grows and writes the data edits of its options (see editions.yaml and edits.yaml below); check, warnings, decl-check, diff, checksums, smoke and patch take EDITION too, and the commands that check the original disc refuse it
+make build EDITION=port    # the native port (the edition port), in the port's image: target/'s C sources compiled by CMake for Linux and Windows 32-bit into build/port/<target>, with PSY-Z and SDL3 from external/psyz (fetched when missing), apart from the Psy-Q libraries' sources PSY-Z replaces (all but those tools/port.go's portPsyqSources names), and with the routines in assembly by their C twins; fails on a source that does not compile and on one target/port.yaml lists that does; then gives each function row whose C it compiles its own copy of its source's object, its names bound as the PS1 link binds them (build/port/<target>/rows), and writes in build/port/<target>/link each global that code uses at its PS1 address (globals.ld), a trap for each function a module names in a module never in RAM with it and a stop for each function the port has no body for yet (traps.c), each row's function for the loader (native.c) and what has no body yet (report.txt), and links them with PSY-Z, SDL3 and src/port/ into the program build/port/<target>/fft_port, whose data must not be executable and whose game's code must lie apart, once the types both include/psx and PSY-Z define are laid out alike (build/port/<target>/abi/report.txt); then builds the tests of src/port/memory.c's fault handler, over each form of memory access through a register in the game's code (build/port/<target>/test/memory_forms.h) and a thread past its stack's end, of the port's C of what the game has in assembly and of the libraries' C it compiles, each piece against the PS1's words (build/port/<target>/test/twin_code.h), and of src/port/loader.c with the table it writes from target/ (build/port/loader_table.c), over a synthetic disc and over scus-94221.bin when it is at the root, and runs them and the program over the same discs, which must reach the game's main and stop there over the synthetic disc (`--stop-at-main`), and over scus-94221.bin reach the title's menu (`--stop-at open_title_update_menu`) within 9000 frames, once without input and once tapping Start, and write the picture the TV shows there (`--shot`, build/port/<target>/title.png and title-start.png), which must equal the emulator's of `make smoke EDITION=dc` pixel for pixel in the PS1's 15-bit color when that is there, on linux32 (win32's run on Windows, in CI); PORT_TARGET=linux32 (or win32) builds one target
 make patch-check [MODULE=x] # cross-check make build the way the disc was built before the link: each function compiled alone and written over a copy of its original module image, every copy identical, and every module's copy makes the disc in build/patch/disc, sha256 checked (needs the BIN)
 make extract               # extract the BIN (build/checksums/diff do it on demand)
 make checksums             # refresh hashes from the ORIGINAL bytes only (functions and data edits)
@@ -124,6 +130,7 @@ make twins [MODULE=x]      # group functions identical under renames across modu
 make trial TWINS=t0001     # compile each twin's source at the others' entries (or MODULE ENTRY SOURCE)
 make unit-check [MODULE=x] # compile each original translation unit whole from its members' sources
 make smoke                 # boot the original and the shifted test disc in PCSX-Redux (PCSX_REDUX=path) from tools/smoke.lua: a new game through Orbonne (ATTACK.OUT, an effect file's code) to the save screen, then Continue through Gariland to the world map's formation screen, each checkpoint checking the code in RAM; logs and screenshots in build/smoke, about 50 minutes (after make build and make build SHIFT=16); EDITION=dc boots the Developer's Cut disc alone, in build/dc/smoke, about 25 minutes (after make build EDITION=dc)
+make port-route            # after make build EDITION=port: the linux32 program over scus-94221.bin takes make smoke's route as far as the port goes, a new game through Orbonne (Wait on each turn, Cure 4's effect file) to the save on a memory card image, then Continue from it to Gariland's deployment; the title's and the first battle's pictures must equal make smoke EDITION=dc's, the others print how many pixels differ (the port's CD loads faster, so its battles part from the emulator's); about 5 minutes, outside CI; output, pictures and card in build/port/linux32/route
 make scenario NAME=x       # run tools/scenarios/x.lua in PCSX-Redux on the original and the Developer's Cut disc (after make build EDITION=dc): from a memory card save in SAVES (default ~/fft-saves, never committed) to a situation, then compare the values it reads with what each disc expects; a passing run caches the situation as that disc's savestate in build/scenarios (CACHE=0 runs the setup again); PCSX-Redux 30177 (2026-11-02) loads these savestates, the build of 2026-10-03 crashes on them
 make reloc-check [MODULE=x] # fail on a data word that looks like a RAM address or a disc sector and is neither relocation, disc or ram word nor value, and on a RAM address split over two instructions outside code; link each module twice shifted to check every changed word, and list the findings in build/reloc-check (needs the BIN)
 make diff FUNC=f           # compare one function with the original bytes (needs the BIN)
@@ -154,21 +161,27 @@ change under an option also needs `make build EDITION=dc`,
 scenario that shows it (`make scenario`) and `make patch EDITION=dc`.
 
 Every target runs in a fresh `docker run --rm` container of the pinned
-`Dockerfile` image as the host user, with the checkout mounted at `/work`;
-the image is tagged by a checksum of its inputs, built on first use (its last
-layer proves every tool runs) and rebuilt by `make bootstrap`. It holds the
-old GCC `cc1` binaries (native on x86-64, through `qemu-i386` elsewhere), maspsx, mipsel binutils and
-`cpp`, mkpsxiso, asm-differ (`make diff` listings), decomp-permuter, xdelta3 (`make patch`), Go and
-clang-format 22.1.8. CI (`.github/workflows/check.yml`) runs `fmt-check`,
-`check-config`, `test`, `decl-check` (also with `EDITION=dc`) and `map` in one
-job and `check`, `build` and `build EDITION=dc` in four module shards,
-without the BIN; `check-config` fails unless the shards' module lists cover
-every module once. Optional overrides: `JOBS`, `CACHE=0`, `WORK_DIR`,
-`REPORT_ALL=1`, `DURATION` (see the Makefile).
+`Dockerfile` image (its `dev` stage) as the host user, with the checkout
+mounted at `/work`; the image is tagged by a checksum of its inputs, built on
+first use (its last layer proves every tool runs) and rebuilt by
+`make bootstrap`. It holds the old GCC `cc1` binaries (native on x86-64,
+through `qemu-i386` elsewhere), maspsx, mipsel binutils and `cpp`, mkpsxiso,
+asm-differ (`make diff` listings), decomp-permuter, xdelta3 (`make patch`), Go
+and clang-format 22.1.8. The port builds in its `port` stage
+(`make port-image`): the same image, whose GCC 12 builds for Linux x86-64,
+plus its 32-bit libraries, mingw-w64 GCC 12 for Windows 64 and 32-bit, CMake
+and Ninja. CI (`.github/workflows/check.yml`) runs `fmt-check`, `check-config`,
+`test`, `decl-check` (also with `EDITION=dc`) and `map` in one job, `check`,
+`build` and `build EDITION=dc` in four module shards, and `build EDITION=port`
+in one job per port target, without the BIN, whose win32 programs then run in
+a job on Windows; `check-config` fails unless the shards' module lists cover
+every module once. A pull request merges into
+`main` only when every job passes. Optional overrides: `JOBS`, `CACHE=0`,
+`WORK_DIR`, `REPORT_ALL=1`, `DURATION` (see the Makefile).
 
 ## target/*.yaml
 
-One YAML document per module, plus `disc.yaml`, `ram.yaml`, `editions.yaml` and `edits.yaml` (below); `event.yaml` and
+One YAML document per module, plus `disc.yaml`, `ram.yaml`, `editions.yaml`, `edits.yaml` and `port.yaml` (below); `event.yaml` and
 `effect.yaml` hold many, separated by `---`. `make config-fmt` defines the canonical form (unquoted hex
 addresses, decimal sizes, one flow mapping per line, sorted rows) and
 `make check-config` rejects anything else.
@@ -304,6 +317,14 @@ relocation, disc or ram word or another edit, on a module's file given by
 offset, on a `mixed` file, on a whole word that reads as a RAM address and on
 an option no edition builds.
 
+`port.yaml` lists the C sources the native port cannot compile yet,
+`{source, why}`, each until its port code under `PORT` exists.
+`make check-config` fails on a listed source the port does not compile (a
+routine in assembly, a Psy-Q library's PSY-Z replaces, none of a function's), on one listed
+twice or without why, and on the file when no edition builds `PORT`;
+`make build EDITION=port` fails on any other source that does not compile
+and on a listed one that does.
+
 To add a function: write `src/<module>/<name>.c`, add its `functions` row and
 any new `data` rows, then `make config-fmt`, `make checksums`,
 `make check MODULE=…`, `make build`. Rename with `make symbols` so sources,
@@ -356,8 +377,9 @@ none), and prefer the profile of its neighbors.
   because a native build needs a portable C twin. `make check-config` checks
   each of these and fails on a region left over a routine that has its source
   and on a handwritten or blocked range no function covers.
-  Instruction-emitting inline asm remains in the hand-written thread/copy
-  helpers and the PS1 hardware/ABI helpers in `include/psx/`.
+  Instruction-emitting inline asm remains in the hand-written thread, copy
+  and text helpers, whose C for the port is beside it under `PORT`, and the
+  PS1 hardware/ABI helpers in `include/psx/`.
   Library algorithms stay C; each hardware instruction or register constraint
   must have a measured PS1 dependency or byte-exact ABI reason.
 - Typed access: structs and named fields, never raw offsets such as
@@ -460,6 +482,184 @@ compiles the original:
   function the original lacks has no place yet: the edition's link refuses
   it. A change to the memory card format, or to a retail behavior players
   rely on, waits for the maintainer's decision.
+
+## The port (`PORT`)
+
+The Enhanced Edition (`port`) is the Developer's Cut built as a native
+program for other machines: its options are the Developer's Cut's and
+`PORT`. It reads the game's data from the player's BIN at run time, so no
+game data enters the repository or the executables. No PS1 edition builds
+`PORT`, so code under it never reaches a disc, and every change still ends
+with both discs byte-identical. The PS1 commands refuse the port edition;
+`make build EDITION=port` builds it.
+
+- `PORT` changes how the game runs, never what it does: rules and content
+  are the same in both editions, and a change to them goes under `FIX_BUGS`
+  or `IMPROVEMENTS`. Under `PORT` go the platform (memory, video, sound, CD,
+  pad, card, threads) and the port's own presentation and settings.
+- Game C behind `PORT` follows "Changes under an option": `#ifdef PORT` with
+  the new code and `#else` with the original untouched, one option per
+  conditional, none nested, and a one-line comment above it that cites
+  `QUIRKS.md` when an entry describes the retail code. Code under `FIX_BUGS`
+  or `IMPROVEMENTS` is new, so it is written portable, never with `PORT`
+  inside it. A rewrite the port needs goes under `PORT`, which leaves the
+  Developer's Cut as it is.
+- A function's `change` lists only options a PS1 edition builds. `PORT`
+  changes no disc, so no row lists it and it has no hash. An entry of
+  `QUIRKS.md` the port resolves keeps describing the retail code and ends
+  with "Fixed under `PORT`" and what the port does; whatever is found to work
+  only on the PS1 gets an entry.
+- The platform layer is `src/port/`, which the checks of the game's C (the
+  source inventory, declarations, RAM addresses as numbers, conditionals)
+  skip. Third-party code (our PSY-Z fork, `external/psyz`, its branch
+  `fft-decomp`) is a git submodule that only the port builds; the port
+  takes the fork's PS1 mode (`PSYZ_PS1_PRIMS`), whose primitives and
+  ordering tables keep the PS1's layout, a tag of one word whose 24 bits
+  address the next, as the game's code builds them. Code under `PORT` and
+  in `src/port/` may add functions and globals the original lacks; the PS1
+  editions' link still refuses them.
+- The port compiles the game's C with GCC as `gnu89` with the project's
+  headers alone, and as the PS1 build runs it: `char` unsigned and common
+  symbols (the PS1 compiler's flags), signed overflow wrapping (`-fwrapv`,
+  the R3000's arithmetic), no strict aliasing, a null test kept after a read
+  through its pointer (`-fno-delete-null-pointer-checks`, a pass GCC 2.6.3
+  lacked), and on Windows GCC's bit-field layout (`-mno-ms-bitfields`),
+  which the size asserts check.
+  The Psy-Q libraries' interface comes from PSY-Z, which gives the
+  hardware, the BIOS and the system; of their sources the port compiles only
+  the code that computes or fills memory and reaches the hardware through
+  PSY-Z's functions (`portPsyqSources` in `tools/port.go`: the primitives,
+  LIBGS, every function of LIBGTE the game calls, on PSY-Z's GTE, the font,
+  `bcopy`, `bzero` and LIBCD's stream, the ring `CdRead2` fills from PSY-Z's
+  drive), whose bytes
+  the PS1 build proves, each under `PORT` where it reaches the hardware or
+  the BIOS itself. `make build EDITION=port` compares, for each target, the
+  layout of each type both `include/psx` and PSY-Z's headers define, field by
+  field from their debug information (`tools/port_abi.go`), and fails on one
+  they lay out differently, save one `portABIViews` lists with why: the same
+  bytes split otherwise.
+- The port links every module into one program, which the PS1 never held at
+  once. Each function row of `target/` whose C the port compiles gets its
+  own copy of its source's object, each name bound as the PS1 link binds it
+  for that row, so a shared source keeps each module's globals. A name that
+  means one thing in the game keeps it; a function name in several modules
+  takes its module's (`world.sound_queue_sfx_confirm`), and a global with
+  several addresses the module that gives it, with the address where one
+  module gives two. Each global is its PS1 address, a constant in the
+  instruction (no position-independent code), and a function of a module
+  never in RAM with the caller binds to a trap that stops the game. MAIN's
+  `main` is `main.main` there: `main` is the port's (`src/port/main.c`),
+  which maps the memory, starts the loader and calls it. A Psy-Q function
+  the port compiles is its module's (`main.SetPolyF3`), as PSY-Z defines
+  the name too; any other binds to PSY-Z's of its name, to the one PSY-Z gives under a name of its
+  own (`psyz_open`, `PS1_EnterCriticalSection`), or, for the C library's that
+  PSY-Z leaves to the system, to the system's; never otherwise to a system
+  function of its name (the game's `open` is the BIOS's, on the memory
+  card's files). A function the port has no body for yet (a Psy-Q function
+  PSY-Z lacks, a routine in assembly, a function of a source `port.yaml`
+  lists) binds to a stop that names it and ends the program with status 4.
+  The copies' code lies between two marks, the range `memory.c` takes as the
+  game's code.
+- The PS1's memory is the port's at its own addresses (`src/port/memory.c`):
+  the RAM's 2 MiB at `0x80000000` and the scratchpad at `0x1F800000`, in a
+  32-bit program that addresses past 2 GiB and loads at a fixed base. An
+  access to a RAM mirror (a null pointer's field, in the kernel area) faults,
+  save where `memory.c` says the system holds the address, and in the game's
+  code it is done again on the RAM and reported once per place; a known one
+  gets its fix in C under `PORT` (`QUIRKS.md`). The stacks of the game's
+  code lie in the 8 MiB after the mirrors (`0x80800000`), in the 16 MiB a
+  list's 24-bit address reaches: the game builds primitives and ordering
+  tables on them. An access past a stack's end stops the program with
+  status 3.
+- The loader (`src/port/loader.c`) reads the player's BIN: it loads MAIN
+  into the PS1's RAM as the BIOS does, with the Psy-Q start-up's work on
+  memory, and gives each sector of the BIN with
+  the port's changes, the port's function in each data word that holds a
+  function's address (save in the own tables of the Psy-Q libraries PSY-Z
+  replaces) and the data edits of the edition's options, each where the BIN
+  holds the bytes it replaces. It checks the BIN against the table
+  `make build EDITION=port` writes from `target/` (places, sizes and hashes,
+  never the disc's bytes), runs a BIN that differs and says what differs: files
+  missing, added, moved or resized, the modules, functions and function
+  words that differ, and the edits it skips. The port never runs the disc's
+  code: the PS1's RAM is not executable (`make build EDITION=port` checks the
+  program), and a jump into it stops the game.
+- Each routine in `.s` gets its portable C twin, `<name>.c` beside it, which
+  only the port compiles; until it has one, its name binds to a stop.
+  LIBCARD's two templates get none: PSY-Z gives the card without the BIOS
+  code they patch. `make build EDITION=port` tests a twin against its
+  routine (`src/port/test/twin_test.c`): the routine's words, from the `.s`,
+  run in a small interpreter of the R3000, then the port's copy of the twin
+  runs, over the same RAM, GTE and arguments, and the two must leave the
+  same, or go on with the same thread. A twin that does not do what its
+  routine does on the PS1 (the stack's, the reset's), does nothing or calls
+  the BIOS (`bcopy`, `bzero`) is listed there instead. The test compares the
+  libraries' C the port compiles in the same way: a call to another routine
+  of the test runs that one's words, as does a call to one whose work the
+  port's C does itself (VectorNormal's worker, whose vector comes and goes
+  in registers), a call to the port's function runs it on both sides, and
+  one that needs PSY-Z's GPU or the console is recorded, and both sides must
+  make the same. The routine's "Hand-written assembly" entry ends
+  "Fixed under `PORT`", which `make check-config` checks.
+- A C function that holds MIPS instructions (`__asm__`) has the port's C
+  beside them under `PORT`, and the twin test covers it in the same way. The
+  game's GTE operations (`gte_…`) come from `psx/gte.h`, which takes the PS1's
+  inline instructions or the port's C on PSY-Z's GTE (`psx/gte_port.h`); the
+  twin test compares each one too (`src/port/test/gte_operations.c`, which
+  the PS1's compiler and the port's both build).
+- The port's GCC refuses what the PS1's takes: a global declared a second
+  time with another qualifier (a one-function `volatile` view) and an `asm`
+  operand pinned to a MIPS register. A source whose bytes need one has the
+  port's form beside it under `PORT`.
+- The game's code under `PORT` reaches the platform through functions named
+  `port_…`, which `src/port/` defines and `include/fft/port.h` declares, and
+  PSY-Z's, named `Psyz_…`. A call to an undeclared function fails to compile
+  in the port.
+- A thread of the game runs on a stack of its own in that window
+  (`src/port/threads.c`), above a page no stack holds: the game's main
+  thread, which runs the game from its `main`, on 1 MiB, each other on
+  192 KiB; a fiber on Windows, a `ucontext` elsewhere, all in the program's
+  one thread of the system. Its slot's saved stack
+  pointer, which is the stack's top until the thread first runs, names its
+  host thread, so a copy of a slot keeps its thread.
+- A reset of the game goes back to the program's base and starts the game
+  loop again (`src/port/reset.c`, `longjmp`), as the PS1's routine does by
+  reloading the stack pointer `main` saved. A thread that resets goes to the
+  game's main thread first.
+- The program counts the console's time in frames (PSY-Z's
+  `Psyz_ClockSetCounted`): each vertical blank the game's `VSync` waits for
+  is one frame of the video mode, and the root counters, the CD drive's
+  sectors and the SPU's samples come due then, on the game's thread. Nothing
+  waits for the host's clock and no sound device opens, so a run shows the
+  same frames on every machine, as fast as the machine runs it. PSY-Z's
+  drive reads each sector through the loader at the drive's pace (75 a
+  second, 150 at double speed): a data sector for `CdReady`, `CdGetSector`
+  and the stream's callbacks, an audio sector of an XA read (`CdlModeRT`)
+  for the SPU.
+- PSY-Z draws in software (`Psyz_VideoSetHeadless`, which our fork adds):
+  its rasterizer draws each command into a VRAM of its own, and the program
+  opens no window, on any system.
+- The program's options script a run (`src/port/run.c`): `--stop-at
+  FUNCTION` (or `MODULE.FUNCTION`) ends it with status 4 where the game
+  first calls that function, `--frames N` with status 5 once the game has
+  shown N frames, `--tap BUTTONS` taps the first pad's buttons in turn,
+  each held 4 frames of every 24, as `make smoke` taps them, and `--shot
+  FILE` writes, where the run ends with status 4 or 5, the picture the TV
+  shows (the display area of the VRAM) as PNG; an option it cannot take
+  ends it with status 2. A route takes `make smoke`'s steps: each `--step
+  FUNCTION:BUTTONS:FRAMES` taps BUTTONS until the game calls FUNCTION
+  (none: at once), then releases the pad for FRAMES frames, and the last
+  step's end is status 4; `--shots DIR` writes each step's picture there,
+  `--battle-wait` walks each turn menu of a player's unit to Wait and
+  `--battle-effect ID` makes the first effect request play ability ID's, as
+  the smoke's Orbonne session does. The steps reach the game's functions
+  through hooks over their first bytes, written for 32-bit x86.
+- `--card1 FILE` and `--card2 FILE` put a memory card image in a port, the
+  whole 128 KiB card as emulators keep it (`.mcd`), formatted when FILE does
+  not exist; our fork's BIOS file calls and the card's raw sectors work on
+  its directory and blocks, laid out as a card's, and write each change to
+  FILE. Without one, a port's card is a
+  directory, PSY-Z's `bu00` or `bu10`.
 
 ## Matching levers
 

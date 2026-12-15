@@ -1,11 +1,37 @@
-#include "psx/cpu_return_address_abi.h"
-#include "psx/gte_inline.h"
+#include "psx/gte.h"
 #include "psx/libc.h"
 #include "psx/libgte.h"
+
+/* The port's compiler refuses the MIPS register this header reserves. */
+#ifndef PORT
+#    include "psx/cpu_return_address_abi.h"
+#endif
 
 /* Save the GTE's rotation matrix and translation on LIBGTE's matrix stack of 20 entries; when it is full,
  * print a message and save nothing. battle_map_draw_mesh_and_weather pairs it with PopMatrix. */
 void PushMatrix(void) {
+/* The port saves the rotation matrix and translation on the same stack, in the PS1's RAM, and prints the same message.
+ * The rotation matrix goes as the five words of its control registers, the last over the padding after it. */
+#ifdef PORT
+    s32 offset = g_psyq_gte_matrix_stack_offset;
+    MATRIX* frame;
+    u32* rotation;
+    int i;
+
+    if (offset >= 640) {
+        printf(g_psyq_gte_matrix_stack_overflow_message);
+        return;
+    }
+    frame = (MATRIX*)((u8*)g_psyq_gte_matrix_stack + offset);
+    rotation = (u32*)frame->m;
+    for (i = 0; i < 5; i++) {
+        rotation[i] = Psyz_GteCtrlRead(PSYQ_GTE_CTRL_R11_R12 + i);
+    }
+    frame->t[0] = Psyz_GteCtrlRead(PSYQ_GTE_CTRL_TRX);
+    frame->t[1] = Psyz_GteCtrlRead(PSYQ_GTE_CTRL_TRY);
+    frame->t[2] = Psyz_GteCtrlRead(PSYQ_GTE_CTRL_TRZ);
+    g_psyq_gte_matrix_stack_offset = offset + 32;
+#else
     /* Fixed scratch registers reproduce the handwritten COP2/ABI allocation. */
     register s32 offset __asm__("$14");
     register MATRIX* frame __asm__("$15");
@@ -47,4 +73,5 @@ save_frame:
     PSYQ_CPU_TRAP_ADDI(offset, offset, 32);
     g_psyq_gte_matrix_stack_offset = offset;
     goto* psyq_cpu_return_address;
+#endif
 }

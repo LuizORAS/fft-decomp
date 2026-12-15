@@ -832,6 +832,17 @@ An entry an edition changes keeps describing the retail code and ends with
   Fixed under `FIX_BUGS`: they test the size before the end of the arena and mark
   pages only after claiming a free record, so a full set of records waits with
   nothing marked.
+- `battle_unit_clear_status_staging_data` writes through
+  `g_battle_unit_status_staging_data`, which is 0 in `BATTLE.BIN` until
+  `battle_unit_update_staged_status_data` sets it, and `script_execute_event`
+  clears before it stages. The first event after BATTLE loads (the port meets one
+  at Orbonne's start) writes zeros over kernel RAM `0x39c`-`0x3c5`. WORLD's copy
+  does the same in `world_script_execute_event`, its pointer also 0 in
+  `WORLD.BIN` (read in the code; the port's route runs no WORLD event).
+- `battle_unit_init` ends by reading the unit's `stats->equipment` (right-hand
+  weapon) and `stats->battle_id`, also for a unit with no battle record: the port
+  meets `stats` NULL in the events after Orbonne's battle, and both reads come
+  from kernel RAM (`0x1d`, `0x18a`).
 
 ## Calls that disagree with the callee
 
@@ -845,7 +856,8 @@ written that way.
   assignments erase their function types.
 - `world_text_bind_section_data` has no return statement;
   `world_card_build_save_slot_description` uses the job-name pointer it leaves in
-  `$v0`, which a native build must return.
+  `$v0`, which a native build must return. Fixed under `PORT`: the function
+  returns the address each case binds.
 - `src/world/world_menu_resize_parent_entry_to_digits.c`: calls
   `text_count_decimal_digits` with no argument; the callee reads a stale
   `$a0`. Nothing calls the function itself.
@@ -1106,10 +1118,15 @@ through headers.
 - `main_boot_run_startup` installs the empty `main_file_handle_cd_ready_callback` and
   `main_file_handle_cd_read_callback` as LIBCD callbacks, and `main_file_init_cd`'s `CdInit` replaces
   them with LIBCD's defaults right after, so they never run.
-- `main_gfx_load_efc_fnt`: patches the low immediate byte of `FntLoad` at `0x80022f5c`, changing its font CLUT placement from `y + 128` to `y + 127`.
+- `main_gfx_load_efc_fnt`: patches the low immediate byte of `FntLoad` at `0x80022f5c`, changing its font CLUT placement from `y + 128` to `y + 127`. Fixed under `PORT`: the port's `FntLoad` adds the immediate it reads at that address, where the loader puts MAIN's code in the RAM.
 - `StCdInterrupt`: tracks frame numbers through the header's low `u16`, while DMA completion and OPEN retain the full `u32` frame number.
 - `psyq_gte_apply_rotation_ir`: writes saturated IR1–IR3 32-bit output values and returns its unchanged third argument.
 - `sprintf`: unsupported conversions terminate output, `%#p` prefixes `0p`, hexadecimal alternate form prefixes zero, and `%#.0o` with zero emits no digit.
+- `battle_ai_build_command`, the AI stages it runs and `wldcore_map_find_best_route_path`: split their
+  work over frames by the horizontal blanks `VSync(1)` counts since the last vertical blank (an AI
+  stage stops at 313, 325 or 441 and the next call resumes it; the world map's route search draws a
+  frame past 200), so how many frames a search takes follows the PS1's speed. On another machine the
+  count says nothing of the host's speed; under the port's counted clock it is 0, and no search splits.
 - JOBSTTS.OUT offset `0x0` and BUNIT.OUT offset `0x200` hold the literal `"%d"`
   (`g_jobstts_text_decimal_format`, `g_bunit_text_decimal_format`) used by `src/event/jobstts_menu_script_draw_formatted_number.c` and
   `src/event/bunit_menu_script_draw_plain_number.c`.
@@ -1335,8 +1352,14 @@ through headers.
   is ever in RAM with WORLD. Of the 93 WORLD functions that name one, 70 are
   unreachable from code that runs; the other 23 are reached only through the
   menu tables WORLD copied from BATTLE or the text thread. With WORLD loaded
-  each address lies inside WLDCORE code or WORLD data, never on the routine,
-  so no working path depends on them.
+  none lies on the routine or global it names: 59 lie inside WLDCORE code,
+  one inside WORLD code, one on the entry of
+  `wldcore_sound_novel_add_counter_delta` (that of
+  `battle_unit_get_facing_quadrant_by_runtime_id`), 54 in WORLD's or
+  WLDCORE's data and two (JOBSTTS's and SMALL's entry points) past both
+  images, so no working path depends on them. Fixed under `PORT`: a call to
+  one of these routines stops the game with its name, and the globals keep
+  their addresses.
 - `helpmenu_menu_run_battle_help` and `helpmenu_menu_run_require_help` test
   `g_helpmenu_selected_unit_panel_mode`, a fixed halfword at 0x801ce8fe in the
   companion window: BUNIT's `g_bunit_panel_selected_billboard` + 2 while BUNIT
@@ -1556,6 +1579,13 @@ through headers.
   refused reads and stalls in `error_count`, which nothing reads, so a disc error
   restarts the read indefinitely. `main_file_poll_load` also counts `wait_frames`,
   which nothing reads; its stall timeout uses `g_main_system_frame_timer`.
+- The game builds GPU primitives, and some ordering tables, in its stack frames
+  and links them by the PS1's tags, whose 24 bits address the next packet:
+  `main_boot_fade_in_squaresoft_logo` keeps both its ordering tables and its fading
+  `POLY_F4`s in its frame. Every address of the PS1's RAM lies in the 16 MiB a tag
+  reaches; a program's stack on another machine does not. Fixed under `PORT`: the stacks of the
+  game's code lie at `0x80800000`-`0x80FFFFFF` (`src/port/threads.c`), and PSY-Z's
+  PS1 mode keeps the PS1's tags.
 
 ## Pointers held in 32-bit integers
 
@@ -1630,70 +1660,131 @@ which is the next function's address.
 
 The original programmers wrote these routines in assembly; each is a `.s`
 file whose opening comment says why it is not C. Port debt: a native build
-needs a portable C twin of each.
+needs a portable C twin of each, the `.c` file beside it that only the port
+compiles.
 
 - `main_system_store_stack_pointer`: stores `$sp` in the word at its
   argument, which is how `main` saves the game loop's base stack in
-  `g_main_system_game_loop_stack_pointer` before the loop starts; a native
-  build saves that context another way (for example `setjmp`).
+  `g_main_system_game_loop_stack_pointer` before the loop starts. A native
+  build saves that context another way.
+  Fixed under `PORT`: it does nothing; the program's `main` keeps the context
+  (`setjmp`, `src/port/reset.c`).
 - `main_restore_game_loop_stack_pointer`: replaces `$sp` with the stack
   address `main` saved at boot and jumps to the top of
   `main_system_run_game_loop`, abandoning every frame above it on a soft
-  reset; a native build returns there another way (for example `setjmp` and
-  `longjmp`).
+  reset. A native build returns there another way.
+  Fixed under `PORT`: `port_restart_game_loop` (`longjmp`,
+  `src/port/reset.c`) drops the same frames and starts the loop again.
 - `main_overlay_battle_entry_stub`: 4 KB of nops and a `jr ra`, which MAIN
-  calls as BATTLE's entry point and which do nothing. A native build calls an
-  empty function, and the 4 KB are MAIN's largest range of free RAM.
+  calls as BATTLE's entry point and which do nothing. The 4 KB are MAIN's
+  largest range of free RAM.
+  Fixed under `PORT`: an empty function.
 - `main_system_frame_hook`: an empty per-frame hook whose callers enter at a
-  leading `nop`; a native build uses an empty function.
+  leading `nop`.
+  Fixed under `PORT`: an empty function.
 - `g_psyq_card_interrupt_jump_template`: LIBCARD's five words that load
   `psyq_card_interrupt_tail`'s address and jump there, which `_patch_card`
   copies into the BIOS exception handler. A native build has no BIOS handler
-  to patch and calls the card interrupt tail itself.
+  to patch. It needs no C twin: PSY-Z gives the port LIBCARD's interface.
 - `g_psyq_card_delay_template`: LIBCARD's five words that call their own
   place, which `_patch_card2` swaps into the BIOS pad-clear routine; the five
   instructions they displace then run there and fall through into
-  `psyq_card_short_delay`. A native build has no BIOS routine to patch.
+  `psyq_card_short_delay`. A native build has no BIOS routine to patch. It
+  needs no C twin either.
 - `wldcore_system_switch_to_stack`: stores `$sp` in the word at its argument
   (the scratchpad's last word) and runs on the stack below it, so the calls
   up to `wldcore_system_restore_previous_stack` keep their frames in the 1 KB
-  scratchpad. Its callers touch no slot of their own frame in between. A
-  native build has no scratchpad stack and keeps its own.
+  scratchpad. Its callers touch no slot of their own frame in between.
+  Fixed under `PORT`: it does nothing, and those calls stay on the stack they
+  are on.
 - `wldcore_system_restore_previous_stack`: restores the `$sp` that
   `wldcore_system_switch_to_stack` stored, from the word just above the
   current one.
+  Fixed under `PORT`: it does nothing.
 - `battle_map_queue_textured_triangles`: transforms, culls, lights and links
-  the map part's textured triangles through the GTE; a native build needs a C
-  twin of the same arithmetic, the SXY packing under "Retail bugs" included.
+  the map part's textured triangles through the GTE, whose registers and
+  commands only the PS1 has.
+  Fixed under `PORT`: the same steps on PSY-Z's GTE, the SXY packing under
+  "Retail bugs" included.
 - `battle_map_queue_textured_quads`: the same for the textured quads.
+  Fixed under `PORT`: the same steps on PSY-Z's GTE.
 - `battle_map_queue_untextured_triangles`: the same for the untextured
   triangles, unlit, at the masked and offset depth slot.
+  Fixed under `PORT`: the same steps on PSY-Z's GTE.
 - `battle_map_queue_untextured_quads`: the same for the untextured quads.
+  Fixed under `PORT`: the same steps on PSY-Z's GTE.
 - `text_blit_glyph`: copies a glyph's 4bpp pixels with the callee-saved
-  registers parked in the scratchpad; a native build needs a plain C loop.
+  registers parked in the scratchpad. While the source's word is zero and
+  eight pixels or more are left it skips eight, even from the middle of the
+  word, so that the next word's first pixels are lost with it; of the
+  rectangles the game copies, one starts in the middle of a word and is wide
+  enough (`g_menu_stacked_glyph_lower`), and its pixels lose none.
+  Fixed under `PORT`: the same copy in C, that skip included.
 - `world_text_blit_glyph`: WORLD's `text_blit_glyph`, without its x test.
+  Fixed under `PORT`: the same copy in C.
 - `battle_text_render_glyph_to_4bpp_image`: decodes a 2-bit glyph into a 4bpp
-  image with its registers in the scratchpad; a native build needs a plain C
-  loop.
-- `world_text_blit_font_glyph_to_4bpp`: WORLD's twin of
-  `battle_text_render_glyph_to_4bpp_image`.
-- `battle_menu_clear_render_buffer`: a byte and word zero fill; a native build
-  uses `memset`, which also handles the odd addresses this one cannot.
+  image with its registers in the scratchpad.
+  Fixed under `PORT`: the same decode in C.
+- `world_text_blit_font_glyph_to_4bpp`: WORLD's
+  `battle_text_render_glyph_to_4bpp_image`, but for the rows before the first
+  one it draws (`g_world_text_glyph_first_row`): it takes none of the glyph's
+  pixels for them, so that the rows below would draw the glyph from its top,
+  where BATTLE's would cut the top off. The game stores only 0 there.
+  Fixed under `PORT`: the same decode in C.
+- `battle_menu_clear_render_buffer`: a byte and word zero fill.
+  Fixed under `PORT`: `memset`, which also clears from an odd address.
 - `world_menu_clear_render_buffer`: WORLD's byte-identical twin.
+  Fixed under `PORT`: `memset`.
 - `thread_yield` (BATTLE and WORLD): switches threads by saving and restoring
-  `$sp`, `k0`, `k1`, `$gp` and the callee-saved registers in `g_threads`; a
-  native build needs another context switch (fibers, `ucontext` or host
-  threads).
+  `$sp`, `k0`, `k1`, `$gp` and the callee-saved registers in `g_threads`.
+  Fixed under `PORT`: the same choice of thread in C, and the system's own
+  switch between stacks (Windows's fibers, Linux's `ucontext`).
 - `battle_util_mul_div_s64`: a 64-bit multiply and divide by shift and
-  subtract with its registers in the scratchpad; a native build needs a C
-  twin over 64-bit integers that keeps the retail negation results above.
+  subtract with its registers in the scratchpad.
+  Fixed under `PORT`: the same steps over 64-bit integers, which keep the
+  retail negation results above.
 - `world_util_mul_div_s64`: WORLD's twin of `battle_util_mul_div_s64`.
+  Fixed under `PORT`: the same.
 - `battle_util_cross_product_q12`: a 64-bit cross product with an overflow
-  flag; a native build needs a C twin over 64-bit integers.
+  flag.
+  Fixed under `PORT`: the same product over 64-bit integers.
 - `world_util_cross_product_q12`: WORLD's twin of
   `battle_util_cross_product_q12`.
+  Fixed under `PORT`: the same.
 - `thread_call_on_main_stack` (BATTLE and WORLD): calls
   `g_thread_call_target` on the main loop's stack by replacing `$sp` and
-  keeps its return address in `g_thread_call_saved_ra`; a native build
-  calls the target directly or on its own main-context stack.
+  keeps its return address in `g_thread_call_saved_ra`.
+  Fixed under `PORT`: a plain call, since a thread's stack there is large
+  enough.
 
+The routines below are C functions that hold the original's instructions, or
+some of them, as `__asm__` statements.
+
+- `battle_thread_get_current_parameter_1`,
+  `battle_thread_get_current_parameter_2`,
+  `battle_thread_get_current_parameter_3`, `battle_thread_is_previous_running`,
+  `battle_thread_is_running_asm` and WORLD's twins
+  (`world_thread_get_current_parameter_1`,
+  `world_thread_get_current_parameter_2`,
+  `world_thread_get_current_parameter_3`, `world_thread_is_previous_running`,
+  `world_thread_is_running_asm`): load `g_threads` through `$at` and fixed
+  `$t0` and `$t1`.
+  Fixed under `PORT`: the same reads in C.
+- `mem_copy_bytes_nonempty` (BATTLE and WORLD): copies bytes with trapping
+  `addi` and an unfilled branch delay slot.
+  Fixed under `PORT`: the same loop in C.
+- `text_skip_to_entry` (BATTLE and WORLD): scans text with trapping `addi` and
+  `add`, `$t0`–`$t2` and unfilled branch delay slots.
+  Fixed under `PORT`: the same scan in C.
+- `thread_get_current_global_pointer` (BATTLE and WORLD): returns `$gp`, which
+  a new thread's slot keeps.
+  Fixed under `PORT`: it returns 0, since the port's code has no `$gp`.
+- The GTE operations (`gte_…`) of `psx/gte_inline.h` and
+  `psx/gte_inline_split.h`, which
+  `battle_effect_code_script_25_update_all_particles`,
+  `battle_effect_draw_projectile_model`,
+  `battle_effect_submit_sprite_to_ordering_table`,
+  `battle_gfx_construct_polygon_data_for_units` and seven of EFFECT's
+  `effect_update_` functions run inline.
+  Fixed under `PORT`: the same operations on PSY-Z's GTE
+  (`psx/gte_port.h`).

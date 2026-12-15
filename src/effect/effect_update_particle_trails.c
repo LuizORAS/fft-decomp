@@ -4,7 +4,7 @@
 #include "fft/battle_unit.h"
 #include "fft/effect.h"
 #include "fft/map.h"
-#include "psx/gte_inline.h"
+#include "psx/gte.h"
 #include "psx/libc.h"
 #include "psx/libgte.h"
 #include "psx/types.h"

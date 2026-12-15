@@ -1,5 +1,7 @@
 ARG GO_IMAGE=golang:1.27.0-bookworm
 ARG MKPSXISO_VERSION=2.30
+ARG MIPS_CPP_VERSION=12.2.0
+ARG MIPS_BINUTILS_VERSION=2.40
 
 FROM ${GO_IMAGE} AS builder
 
@@ -55,12 +57,13 @@ RUN fetch() { \
     && fetch https://github.com/simonlindholm/asm-differ.git /opt/asm-differ "${ASM_DIFFER_COMMIT}" \
     && fetch https://github.com/simonlindholm/decomp-permuter.git /opt/decomp-permuter "${DECOMP_PERMUTER_COMMIT}"
 
-FROM ${GO_IMAGE}
+# The image the PS1 commands run in.
+FROM ${GO_IMAGE} AS dev
 
 ARG DEBIAN_FRONTEND=noninteractive
 ARG MKPSXISO_VERSION
-ARG MIPS_CPP_VERSION=12.2.0
-ARG MIPS_BINUTILS_VERSION=2.40
+ARG MIPS_CPP_VERSION
+ARG MIPS_BINUTILS_VERSION
 ARG CLANG_FORMAT_VERSION=22.1.8
 ARG XDELTA3_VERSION=3.0.11
 
@@ -131,3 +134,54 @@ RUN printf 'int f(int x) { return x / 3; }\n' >/tmp/t.c \
 
 WORKDIR /work
 CMD ["/bin/bash"]
+
+# The native port (the edition port) builds in this image: the one above,
+# whose GCC 12 builds for Linux x86-64, plus its 32-bit libraries (multilib),
+# mingw-w64 GCC 12 for Windows 64 and 32-bit, and CMake and Ninja for the
+# PSY-Z submodule (external/psyz). The PS1 commands and CI use dev alone.
+FROM dev AS port
+
+ARG DEBIAN_FRONTEND=noninteractive
+ARG MIPS_CPP_VERSION
+ARG MIPS_BINUTILS_VERSION
+ARG HOST_GCC_VERSION=12.2.0
+ARG MINGW_GCC_VERSION=12-win32
+ARG CMAKE_VERSION=3.25.1
+ARG NINJA_VERSION=1.11.1
+
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends \
+        cmake \
+        g++-mingw-w64-i686-win32 \
+        g++-mingw-w64-x86-64-win32 \
+        g++-multilib \
+        gcc-mingw-w64-i686-win32 \
+        gcc-mingw-w64-x86-64-win32 \
+        gcc-multilib \
+        ninja-build \
+    && rm -rf /var/lib/apt/lists/*
+
+# Verify every target the port builds: a C and a C++ program for Linux 64 and
+# 32-bit, which run, and for Windows 64 and 32-bit, which link as PE files;
+# then the pinned versions of these tools and of the PS1 cpp and binutils.
+RUN mkdir /tmp/port-check && cd /tmp/port-check \
+    && printf '#include <stdio.h>\nint main(void) { printf("%%d\\n", (int)sizeof(void *)); return 0; }\n' >t.c \
+    && cp t.c t.cc \
+    && gcc -m64 -o t64 t.c && test "$(./t64)" = 8 \
+    && gcc -m32 -o t32 t.c && test "$(./t32)" = 4 \
+    && g++ -m64 -o t64 t.cc && test "$(./t64)" = 8 \
+    && g++ -m32 -o t32 t.cc && test "$(./t32)" = 4 \
+    && x86_64-w64-mingw32-gcc -o t64c.exe t.c \
+    && x86_64-w64-mingw32-g++ -o t64cc.exe t.cc \
+    && x86_64-w64-mingw32-objdump -f t64c.exe t64cc.exe | grep --count 'file format pei-x86-64' | grep --quiet --line-regexp 2 \
+    && i686-w64-mingw32-gcc -o t32c.exe t.c \
+    && i686-w64-mingw32-g++ -o t32cc.exe t.cc \
+    && i686-w64-mingw32-objdump -f t32c.exe t32cc.exe | grep --count 'file format pei-i386' | grep --quiet --line-regexp 2 \
+    && cd / && rm -rf /tmp/port-check \
+    && test "$(gcc -dumpfullversion)" = "${HOST_GCC_VERSION}" \
+    && test "$(x86_64-w64-mingw32-gcc -dumpfullversion)" = "${MINGW_GCC_VERSION}" \
+    && test "$(i686-w64-mingw32-gcc -dumpfullversion)" = "${MINGW_GCC_VERSION}" \
+    && cmake --version | grep --quiet --fixed-strings "cmake version ${CMAKE_VERSION}" \
+    && test "$(ninja --version)" = "${NINJA_VERSION}" \
+    && test "$(mipsel-linux-gnu-cpp -dumpfullversion)" = "${MIPS_CPP_VERSION}" \
+    && mipsel-linux-gnu-as --version | grep --quiet --fixed-strings " ${MIPS_BINUTILS_VERSION}"

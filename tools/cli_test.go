@@ -17,6 +17,7 @@ func TestCommandDispatchRejectsUnknownSelections(t *testing.T) {
 		{name: "check", run: func() error { return p.checkCommand([]string{"--module=unknown"}) }, want: "unknown module"},
 		{name: "build edition", run: func() error { return p.buildCommand([]string{"--edition=dc"}) }, want: "editions.yaml is missing"},
 		{name: "build edition and shift", run: func() error { return p.buildCommand([]string{"--edition=dc", "--shift=16"}) }, want: "not both"},
+		{name: "build port target", run: func() error { return p.buildCommand([]string{"--port-target=linux32"}) }, want: "takes an edition that builds PORT"},
 		{name: "check edition", run: func() error { return p.checkCommand([]string{"--edition=dc"}) }, want: "editions.yaml is missing"},
 		{name: "checksums edition", run: func() error { return p.checksumsCommand([]string{"--edition=dc"}) }, want: "editions.yaml is missing"},
 		{name: "diff", run: func() error { return p.diffCommand([]string{"unknown"}) }, want: "no function"},

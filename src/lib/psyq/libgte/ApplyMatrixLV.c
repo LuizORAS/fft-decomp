@@ -1,9 +1,44 @@
-#include "psx/gte_inline.h"
+#include "psx/gte.h"
 #include "psx/libgte.h"
 
 /* Rotate the 32-bit vector `input` by `matrix`'s rotation into `output` (4.12), in two GTE passes over its
  * high and low 15 bits so that no part saturates. require_bonus_run_dark_screen_burst uses it. */
 VECTOR* ApplyMatrixLV(MATRIX* matrix, VECTOR* input, VECTOR* output) {
+/* The port runs the same GTE commands on PSY-Z's GTE: each component splits, by its magnitude and with its sign,
+ * into its high bits past the low 15 and those 15; the high parts go through unshifted, the low ones shifted by 12,
+ * and the sum takes the first pass's result times 8. */
+#ifdef PORT
+    s32 in[3], high[3], low[3];
+    int i;
+
+    gte_SetRotMatrix(matrix);
+    in[0] = input->vx;
+    in[1] = input->vy;
+    in[2] = input->vz;
+    for (i = 0; i < 3; i++) {
+        if (in[i] < 0) {
+            u32 magnitude = 0U - (u32)in[i];
+            high[i] = -((s32)magnitude >> 15);
+            low[i] = -(s32)(magnitude & 0x7fff);
+        } else {
+            high[i] = in[i] >> 15;
+            low[i] = in[i] & 0x7fff;
+        }
+    }
+    for (i = 0; i < 3; i++) {
+        Psyz_GteDataWrite(PSYQ_GTE_DATA_IR1 + i, high[i]);
+    }
+    Psyz_GteCommand(0x41e012); /* MVMVA: the rotation times IR, unshifted */
+    for (i = 0; i < 3; i++) {
+        high[i] = Psyz_GteDataRead(PSYQ_GTE_DATA_MAC1 + i);
+        Psyz_GteDataWrite(PSYQ_GTE_DATA_IR1 + i, low[i]);
+    }
+    Psyz_GteCommand(0x49e012); /* MVMVA: the rotation times IR, shifted by 12 */
+    output->vx = Psyz_GteDataRead(PSYQ_GTE_DATA_MAC1) + ((u32)high[0] << 3);
+    output->vy = Psyz_GteDataRead(PSYQ_GTE_DATA_MAC2) + ((u32)high[1] << 3);
+    output->vz = Psyz_GteDataRead(PSYQ_GTE_DATA_MAC3) + ((u32)high[2] << 3);
+    return output;
+#else
     MATRIX* rotation = matrix;
     VECTOR* vector = input;
     /* Fixed scratch registers preserve the decomposed vector transform. */
@@ -100,4 +135,5 @@ high_z_ready:
         : "0"(destination)
         : "memory"); /* Keep the retail return copy after all output stores. */
     return destination;
+#endif
 }

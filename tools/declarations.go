@@ -661,14 +661,18 @@ func (group declarationGroup) conflicting() bool {
 	return false
 }
 
-// collectDeclarationGroups scans dirs under root and groups every file-scope
-// declaration by symbol.
+// collectDeclarationGroups scans dirs under root, apart from the port's
+// platform code (its programs have their own main), and groups every
+// file-scope declaration by symbol.
 func collectDeclarationGroups(root string, dirs []string) ([]declarationGroup, error) {
 	sitesBySymbol := map[string][]declarationSite{}
 	tags := map[string]string{}
 	for _, dir := range dirs {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
+				return err
+			}
+			if err := skipPortPlatform(root, path, entry); err != nil {
 				return err
 			}
 			if entry.IsDir() || (filepath.Ext(path) != ".c" && filepath.Ext(path) != ".h") {

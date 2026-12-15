@@ -15,6 +15,16 @@ void StCdInterrupt(void) {
     s32 emulation_base;
     if (g_psyq_cd_stream_frame_dma_pending == 1)
         return;
+#ifdef PORT
+    /* The port asks PSY-Z's MDEC whether its output channel still runs. */
+    if (g_psyq_cd_stream_mode && (Psyz_DmaRead(PSYQ_DMA_MDEC_OUT_CHANNEL, 2) & 0x01000000)) {
+        g_psyq_cd_stream_interrupt_pending = 1;
+        if (g_psyq_cd_stream_emulation_base)
+            g_psyq_cd_stream_emulation_sector_index++;
+        g_psyq_cd_stream_diagnostic_code = 1;
+        return;
+    }
+#else
     if (g_psyq_cd_stream_mode && (*g_psyq_cd_stream_mdec_out_dma_control_register & 0x01000000)) {
         g_psyq_cd_stream_interrupt_pending = 1;
         if (g_psyq_cd_stream_emulation_base)
@@ -22,6 +32,7 @@ void StCdInterrupt(void) {
         g_psyq_cd_stream_diagnostic_code = 1;
         return;
     }
+#endif
     if (CdReady(1, response) == CdlDiskError)
         return;
     response_status[1] = response[0];
@@ -38,12 +49,24 @@ void StCdInterrupt(void) {
         g_psyq_cd_stream_diagnostic_code = 4;
         return;
     }
+#ifndef PORT
+    /* The port's drive has no registers: its buffer starts each sector over (PSY-Z's CdGetSector). */
     *g_psyq_cd_stream_index_register = 0;
     *g_psyq_cd_stream_request_register = 0;
     *g_psyq_cd_stream_index_register = 0;
     *g_psyq_cd_stream_request_register = 0x80;
     *g_psyq_cd_stream_access_delay_register = 0x20943;
     *g_psyq_cd_stream_common_delay_register = 0x1323;
+#endif
+#ifdef PORT
+    /* The port reads the sector's position and its subheader, which the stream skips, from the drive's buffer. */
+    if (!g_psyq_cd_stream_skip_sector_position) {
+        u32 subheader[2];
+
+        CdGetSector(&sector_position, sizeof(sector_position) / sizeof(u32));
+        CdGetSector(subheader, sizeof(subheader) / sizeof(u32));
+    }
+#else
     if (!g_psyq_cd_stream_skip_sector_position) {
         position_byte = (u8*)&sector_position;
         do {
@@ -52,6 +75,7 @@ void StCdInterrupt(void) {
         for (index = 0; index < PSYQ_CD_STREAM_HEADER_WORDS; index++)
             *g_psyq_cd_stream_data_register;
     }
+#endif
     dma_control = 0x11000000;
     if ((emulation_base = g_psyq_cd_stream_emulation_base) != 0)
         mem2mem((u32*)g_psyq_cd_stream_current_header,
@@ -59,10 +83,16 @@ void StCdInterrupt(void) {
     else
         dma_execute(PSYQ_CD_DMA_CHANNEL, (u32*)g_psyq_cd_stream_current_header, 0, PSYQ_CD_STREAM_HEADER_WORDS,
             dma_control, 0, 0);
+#ifndef PORT
+    /* The port's transfer has ended when dma_execute returns. */
     while (*g_psyq_cd_stream_dma_control_register & 0x01000000) { }
+#endif
     g_psyq_cd_stream_current_header->loc = sector_position;
+#ifndef PORT
+    /* The port's drive has no registers. */
     *g_psyq_cd_stream_access_delay_register = 0x20843;
     *g_psyq_cd_stream_common_delay_register = 0x1325;
+#endif
     if (g_psyq_cd_stream_start_mask == 1) {
         u32 required_frame = g_psyq_cd_stream_start_frame;
         if (required_frame) {
@@ -157,6 +187,8 @@ void StCdInterrupt(void) {
     g_psyq_cd_stream_payload = (u32*)((u8*)(g_psyq_cd_stream_ring + g_psyq_cd_stream_ring_sectors)
         + g_psyq_cd_stream_write_index * PSYQ_CD_STREAM_PAYLOAD_BYTES);
     dma_control = 0x11000000;
+#ifndef PORT
+    /* The port's drive has no registers, and its dma_execute copies in one way. */
     if (g_psyq_cd_stream_mode) {
         *g_psyq_cd_stream_access_delay_register = 0x20943;
         *g_psyq_cd_stream_common_delay_register = 0x1323;
@@ -164,6 +196,7 @@ void StCdInterrupt(void) {
         *g_psyq_cd_stream_access_delay_register = 0x21020843;
         dma_control = 0x11400100;
     }
+#endif
     if (g_psyq_cd_stream_current_header->nSectors - 1 == g_psyq_cd_stream_current_header->secCount) {
         g_psyq_cd_stream_frame_dma_pending = 1;
         if ((emulation_base = g_psyq_cd_stream_emulation_base) != 0) {
@@ -189,7 +222,10 @@ void StCdInterrupt(void) {
                 PSYQ_CD_DMA_CHANNEL, g_psyq_cd_stream_payload, 0, PSYQ_CD_STREAM_PAYLOAD_WORDS, dma_control, 0, 0);
         }
     }
+#ifndef PORT
+    /* The port's drive has no registers. */
     *g_psyq_cd_stream_common_delay_register = 0x1325;
+#endif
     g_psyq_cd_stream_current_header->id = StBUSY;
     g_psyq_cd_stream_write_index++;
     if (g_psyq_cd_stream_emulation_base && g_psyq_cd_stream_frame_dma_pending)
