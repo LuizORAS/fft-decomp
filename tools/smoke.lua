@@ -7,7 +7,9 @@
 -- then the save screen (CARD.OUT), which writes memcard1.mcd. world-map:
 -- Continue from that save into the Gariland battle (ATTACK.OUT's deployment,
 -- Auto-battle for every player unit), then the world map and the formation
--- screen.
+-- screen. A third, orbonne, is new-game's start to the first battle's main
+-- loop, which `make trace` records (tools/trace.lua) and `make smoke` does
+-- not run.
 --
 -- tools/emulator.sh loads tools/emulator.lua, then this file, and starts a
 -- session with -exec "smoke_run([[DIR]], 'SESSION')".
@@ -95,8 +97,9 @@ local function done()
     e.finish(0, 'pass')
 end
 
-sessions['new-game'] = function()
-    e.steps({
+-- A new game from the title to the first battle's main loop.
+local function newGameStart()
+    return {
         e.title(),
         { module = 'world', name = 'world_name_run_entry_screen', label = 'new game WORLD name entry run by OPEN',
           before = { BUTTON.START }, budget = 9000, shot = 60 },
@@ -105,6 +108,15 @@ sessions['new-game'] = function()
           before = { BUTTON.CIRCLE, BUTTON.START }, budget = 9000, shot = 240, start = function()
               e.expect('event-attack', 'attack_scenario_load_conditionals', 'overlay ATTACK.OUT battle start')
           end },
+    }
+end
+
+-- The battle's start, then the frames ATTACK.OUT's checkpoint, queued behind
+-- the battle's screenshot, takes to pass.
+sessions['orbonne'] = function() e.steps(e.join(newGameStart(), { { label = 'end', frames = 60 } }), done)() end
+
+sessions['new-game'] = function()
+    e.steps(e.join(newGameStart(), {
         { label = 'effect code', before = { BUTTON.CIRCLE }, budget = 20000, start = function(passed)
               e.playTurns(WAIT)
               injectEffect(passed)
@@ -113,7 +125,7 @@ sessions['new-game'] = function()
           before = { BUTTON.CIRCLE }, budget = 50000, shot = 60 },
         { module = 'event-card', name = 'card_file_write_buffer', before = { BUTTON.CIRCLE }, budget = 3000 },
         { label = 'save written', budget = 1200, start = checkSave },
-    }, done)()
+    }), done)()
 end
 
 sessions['world-map'] = function()
@@ -130,10 +142,13 @@ sessions['world-map'] = function()
     }), done)()
 end
 
+-- Begin a session; tools/trace.lua runs them too.
+function smoke_session(session)
+    e.log('session %s', session)
+    if not sessions[session] then error('no session ' .. session) end
+    sessions[session]()
+end
+
 function smoke_run(dir, session)
-    e.start(dir, 'smoke', function()
-        e.log('session %s', session)
-        if not sessions[session] then error('no session ' .. session) end
-        sessions[session]()
-    end)
+    e.start(dir, 'smoke', function() smoke_session(session) end)
 end
