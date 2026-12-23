@@ -8,6 +8,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/binary"
@@ -24,9 +25,15 @@ import (
 )
 
 // traceSessions are the smoke's sessions a trace records: orbonne, a new game
-// to the first battle's main loop (about a minute), and new-game, through the
-// battle to the save (about 18 minutes).
-var traceSessions = []string{"orbonne", "new-game"}
+// to the first battle's main loop (about a minute), new-game, through the
+// battle to the save (about 18 minutes), and world-map, Continue from that
+// save through Gariland to the world map's formation screen (about 17
+// minutes).
+var traceSessions = []string{"orbonne", "new-game", "world-map"}
+
+// traceCards are the sessions that start from the card another session's
+// trace saved, as make smoke's world-map session starts from new-game's.
+var traceCards = map[string]string{"world-map": "new-game"}
 
 const (
 	traceVersion     = 2
@@ -110,8 +117,15 @@ func (p project) tracePrepare(config *projectConfig, session string) error {
 	if err != nil {
 		return err
 	}
+	card := "-"
+	if from, ok := traceCards[session]; ok {
+		card = filepath.Join(filepath.Dir(rel), from, "memcard1.mcd")
+		if data, err := os.ReadFile(filepath.Join(p.root, card)); err != nil || !bytes.Contains(data, []byte(portRouteSave)) {
+			return fmt.Errorf("session %s starts from the save %s holds: make trace SESSION=%s records it", session, card, from)
+		}
+	}
 	fmt.Fprintf(p.stdout(), "trace: %s disc %s, %d names from build/%s, session %s\n", disc.name, cue, count, disc.link, session)
-	run := fmt.Sprintf("smoke+trace %s %s - %s\n", rel, cue, session)
+	run := fmt.Sprintf("smoke+trace %s %s %s %s\n", rel, cue, card, session)
 	return os.WriteFile(filepath.Join(root, "runs.txt"), []byte(run), 0o644)
 }
 

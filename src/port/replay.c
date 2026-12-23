@@ -37,6 +37,7 @@
 #define SCRATCH_BASE  0x1f800000u
 #define SCRATCH_WORDS (0x400 / 4)
 #define RECORD_MAGIC  0x4d415246u /* 'FRAM' */
+#define CD_DATA_READY 1           /* CdlDataReady: CdReady found a sector */
 
 /* The functions the replay hooks: PSY-Z's, by their link names, and the
  * rows of MAIN the port compiles (LIBCD's stream and the sound driver). */
@@ -963,6 +964,13 @@ int port_replay_enter(uint32_t* slot) {
         }
         deliver();
         e = expect('y', hooks[hook].name, row, hooks[hook].name);
+        /* A read the game polls (CdReady, then CdGetSector: WLDCORE's
+         * stream) has its sector where the console's poll found one: the
+         * trace marks a sector only where CdRead's callback or the stream
+         * takes it. */
+        if (hook == HOOK_CD_READY && e->a == CD_DATA_READY && !Psyz_ClockFireDrive()) {
+            part(e, "the port's drive does not read");
+        }
         run(hook, slot, cls);
         calls[call_count - 1].override = 1;
         calls[call_count - 1].value = e->a;

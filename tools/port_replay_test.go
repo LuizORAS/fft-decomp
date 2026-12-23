@@ -120,3 +120,41 @@ func TestReplayInitRecordsLeaveTheirUnsetBytesOut(t *testing.T) {
 		}
 	}
 }
+
+func TestReplayPacketsLeaveThePolyFT4PadsOut(t *testing.T) {
+	const area, next = 0x80100000, 0x80100100
+	m := &replayModule{packets: []replaySpan{{area, next, "a packet area"}, {next, next + 0x100, "the next frame's"}}}
+	ram := new(traceMemory)
+	set := func(addr, value uint32) { ram.ram[(addr-traceRAMBase)/4] = value }
+	// A POLY_FT4, a POLY_F4 (5 words after its tag), then a POLY_FT4 whose
+	// code sets the semi-transparency and raw-texture bits.
+	set(area, 9<<24|0x0d491c)
+	set(area+4, 0x2c808080)
+	set(area+0x28, 5<<24|0x0d4950)
+	set(area+0x2c, 0x28808080)
+	set(area+0x40, 9<<24)
+	set(area+0x44, 0x2f808080)
+	// The next frame's area starts with its own POLY_FT4, past the first's
+	// end, where its tags end.
+	set(next, 9<<24)
+	set(next+4, 0x2c808080)
+	masks := m.packetUnset(ram)
+	for _, want := range []struct {
+		addr, mask uint32
+		why        string
+	}{
+		{area + 0x18, 0, "the first's third vertex"},
+		{area + 0x1c, 0xffff0000, "the first's pad1"},
+		{area + 0x24, 0xffff0000, "the first's pad2"},
+		{area + 0x28 + 0x10, 0, "the POLY_F4's last word"},
+		{area + 0x40 + 0x1c, 0xffff0000, "the second's pad1"},
+		{area + 0x40 + 0x24, 0xffff0000, "the second's pad2"},
+		{area + 0x68 + 0x1c, 0, "past the primitives, where the tags end"},
+		{next + 0x1c, 0xffff0000, "the next area's pad1"},
+		{next + 0x24, 0xffff0000, "the next area's pad2"},
+	} {
+		if mask := masks[want.addr]; mask != want.mask {
+			t.Errorf("%08x (%s): mask %08x, want %08x", want.addr, want.why, mask, want.mask)
+		}
+	}
+}

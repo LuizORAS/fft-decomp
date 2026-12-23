@@ -670,10 +670,19 @@ An entry an edition changes keeps describing the retail code and ends with
   copies into its obstacle list in the scratchpad; and the effect camera's
   keyframe moves (`battle_camera_start_parent_keyframe_moves`,
   `battle_camera_start_child_keyframe_moves`) pass
-  `battle_camera_execute_zoom_command` a zoom whose three coordinates alone
-  `battle_effect_convert_svector_to_vector` sets, and its padding goes on into
-  `g_battle_effect_camera_zoom_target` and `g_battle_effect_camera_zoom_start`.
-  No code reads the `cd` bytes or the paddings.
+  `battle_camera_execute_zoom_command` a zoom and
+  `battle_camera_execute_position_command` a position whose three coordinates
+  alone `battle_effect_convert_svector_to_vector` sets, and their padding goes
+  on into `g_battle_effect_camera_zoom_target`,
+  `g_battle_effect_camera_zoom_start`, `g_battle_effect_camera_position_target`
+  (where a command gives the position) and
+  `g_battle_effect_camera_position_start`;
+  `battle_effect_linear_projectile_secondary_handler` copies a delta whose
+  padding it never sets into `g_battle_effect_projectile_delta`; and
+  `wldcore_gfx_draw_projected_map_tiles` never sets the `pad1` and `pad2` of its
+  `POLY_FT4`, which `GsSortPoly` copies into the packet area
+  (`g_wldcore_gfx_world_primitive_buffers`), where the GPU ignores them. No code
+  reads the `cd` bytes or the paddings.
 - `battle_effect_request_action_effect` fills its init record only as far as
   what it holds: the bytes a target's type does not use, the targets past
   `target_count`, the caster's result, the spectators past `spectator_count`
