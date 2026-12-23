@@ -637,6 +637,13 @@ An entry an edition changes keeps describing the retail code and ends with
 - `battle_map_dispatch_gns_resource` passes the packed lighting colors as a
   `MATRIX` to `battle_map_set_light_matrices`, which also copies its 32-bit translation
   values from the following 16-bit direction components.
+- `battle_map_dispatch_gns_resource` sets only the rotation of the local
+  `direction` matrix it passes `battle_map_set_light_matrices`, which copies its
+  translation, whatever the stack held, into `g_battle_map_light_matrix` and
+  `g_battle_map_lightning_state.color_matrices[2]`; the light matrix's copies
+  carry it on. Nothing draws with it: the light matrix reaches the GTE through
+  `MulMatrix0` and `SetLightMatrix`, which take its rotation alone, and no code
+  reads `color_matrices[2]`.
 - `src/battle/battle_ai_evaluate_self_target_origins.c`: suspension during the
   first origin's target search marks the second-origin stage, so resuming skips
   the moved-origin pass. War of the Lions (PSP) does the same.
@@ -1178,6 +1185,7 @@ through headers.
 - EFFECT scripts never run seven state handlers: E000's script calls only `effect_e000_noop` (opcode 07) and E314's names no file function, so native function ids 1 and 90 are bound by nothing; E134/E242 `update_ring_stack_mesh_state`, E454/E455 `map_set_3d_objects_to_state_2_state` and E456 `map_step_freeze_state` sit in callback slots (script opcode 06) that no keyframe selector fires. E457.BIN, which has no code, binds native function 88 (0x801c2578, E259's `effect_update_dome_mesh`; data in its own image) to slot 0, and none of its keyframes names a slot.
 - `src/battle/battle_map_draw_mesh_and_weather.c`: when map command 0x96 (E458) ends, `battle_map_run_weather_command(0x8b)` restores a non-snow rain or storm mid-draw; the mode-0x55 block then re-links `ft3` drops the 0x96 block already linked at OT+2, an ordering-table cycle that holds `DrawSync` until its 240-VBlank timeout.
 - `src/world/world_card_run_menu_screen.c`: its 0xCCD8-byte stack frame, containing packet pools and directory entries, reaches below 0x801ff000 into the top cells of MAIN's game heap (0x801df000-0x801ff000); it is safe only while those cells are free.
+- `src/world/world_name_run_entry_screen.c`: its 0x53E8-byte stack frame, containing its packet pools, reaches below 0x801ff000 into the top cells of MAIN's game heap as well (down to 0x801faa80 on a new game's name entry); it is safe only while those cells are free.
 - `src/world/world_tutorial_command_end.c`: two paths fall off the end of the s32 handler and return a stale nonzero `$v0` (the fade's result, or the 1 just stored), so the formation loop keeps running.
 - `src/world/world_menu_draw_thread_status_indicators.c` and its BUNIT twin (the ATTACK, DEBUGCHR, EQUIP and REQUIRE copies have no caller): while a unit-status banner thread (8 or 7) is being stopped its first parameter is 0, and the panel check reads that "display record" at RAM address 0.
 - `src/open/open_script_draw_text_records.c`: passes OT entries by value (`otag[15]`, `otag[8]`) to `AddPrim`; after `ClearOTagR` each holds the physical address of the entry below it, so the credits fade, bands and glyphs link into layers 14 and 7 through the KUSEG mirror.

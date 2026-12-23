@@ -7,6 +7,7 @@
  *
  *   fft_port [--stop-at-main | --stop-at FUNCTION] [--frames N] [--tap BUTTONS | --step STEP...]
  *            [--battle-wait] [--battle-effect ID] [--shot FILE] [--shots DIR] [--card1 FILE] [--card2 FILE] [BIN]
+ *   fft_port --replay DIR [--shot FILE] [--card1 FILE] [--card2 FILE] [BIN]
  *
  * BIN is scus-94221.bin in the current directory when not given; the game
  * reads its sectors through PSY-Z's CD, which asks the loader for them. With
@@ -23,7 +24,9 @@
  * in DIR, as PNG (run.h). --card1 and --card2 put the image of a memory card
  * (.mcd, 128 KiB, made formatted when FILE does not exist) in the first and
  * the second port; without one, the port's card is a directory, bu00 or
- * bu10.
+ * bu10. With --replay the game follows the emulator's trace in DIR on PSY-Z's
+ * replay clock (replay.h), and the program ends with status 0 at its end and
+ * 6 where the game parts from it.
  * The program ends with status 2 when it cannot start (the memory, the disc,
  * the renderer or an option), 3 on a fault memory.c does not do again or a thread
  * threads.c cannot run, 4 when the game reaches a trap, a function the port
@@ -39,6 +42,7 @@
 #include "loader.h"
 #include "memory.h"
 #include "program.h"
+#include "replay.h"
 #include "run.h"
 #include "threads.h"
 
@@ -62,8 +66,9 @@ static int run_game(void) {
 static int usage(const char* program) {
     fprintf(stderr,
         "usage: %s [--stop-at-main | --stop-at FUNCTION] [--frames N] [--tap BUTTONS | --step STEP...]\n"
-        "  [--battle-wait] [--battle-effect ID] [--shot FILE] [--shots DIR] [--card1 FILE] [--card2 FILE] [BIN]\n",
-        program);
+        "  [--battle-wait] [--battle-effect ID] [--shot FILE] [--shots DIR] [--card1 FILE] [--card2 FILE] [BIN]\n"
+        "       %s --replay DIR [--shot FILE] [--card1 FILE] [--card2 FILE] [BIN]\n",
+        program, program);
     return 2;
 }
 
@@ -74,6 +79,7 @@ int main(int argc, char** argv) {
     const char* battle_effect = NULL;
     const char* cards[2] = { NULL, NULL };
     const char* bin = "scus-94221.bin";
+    const char* replay = NULL;
     int step_count = 0, battle_wait = 0, i;
     unsigned long frames = 0;
     int arg, have_bin = 0;
@@ -97,6 +103,8 @@ int main(int argc, char** argv) {
             battle_wait = 1;
         } else if (strcmp(argv[arg], "--battle-effect") == 0 && arg + 1 < argc) {
             battle_effect = argv[++arg];
+        } else if (strcmp(argv[arg], "--replay") == 0 && arg + 1 < argc) {
+            replay = argv[++arg];
         } else if (strcmp(argv[arg], "--shot") == 0 && arg + 1 < argc) {
             port_run_set_shot(argv[++arg]);
         } else if (strcmp(argv[arg], "--shots") == 0 && arg + 1 < argc) {
@@ -110,6 +118,9 @@ int main(int argc, char** argv) {
         } else {
             return usage(argv[0]);
         }
+    }
+    if (replay && (stop_at || stop_at_main || taps || step_count || battle_wait || battle_effect || frames)) {
+        return usage(argv[0]);
     }
     if (!port_memory_init()) {
         return 2;
@@ -141,9 +152,13 @@ int main(int argc, char** argv) {
         fprintf(stderr, "port: PSY-Z's renderer cannot draw in software\n");
         return 2;
     }
-    Psyz_ClockSetCounted();
+    if (replay) {
+        Psyz_ClockSetReplay();
+    } else {
+        Psyz_ClockSetCounted();
+    }
     Psyz_CdSetReadCB(read_disc);
-    if (port_run_start() != 0) {
+    if (port_run_start() != 0 || (replay && port_replay_start(replay) != 0)) {
         return 2;
     }
     port_thread_run_main(run_game);

@@ -29,7 +29,7 @@ import (
 var traceSessions = []string{"orbonne", "new-game"}
 
 const (
-	traceVersion     = 1
+	traceVersion     = 2
 	traceRecordMagic = 0x4d415246 // 'FRAM'
 	traceRAMBase     = 0x80000000
 	traceRAMBytes    = 0x200000
@@ -161,7 +161,7 @@ func (p project) traceReport(session, emulator string) error {
 		return err
 	}
 	var summary strings.Builder
-	fmt.Fprintf(&summary, "session %s\n", session)
+	fmt.Fprintf(&summary, "session %s\nversion %d\n", session, traceVersion)
 	fmt.Fprintf(&summary, "disc %s %s\n", run.cue, disc)
 	if emulator != "" {
 		fmt.Fprintf(&summary, "emulator %s\n", emulator)
@@ -188,7 +188,7 @@ func (p project) traceReport(session, emulator string) error {
 		return fmt.Errorf("trace: the session's trace differs from the previous one, of the same disc and emulator (%s)",
 			p.relative(filepath.Join(p.traceRoot(), session+".previous.txt")))
 	default:
-		fmt.Fprintln(p.stdout(), "    the previous trace was of another disc or emulator")
+		fmt.Fprintln(p.stdout(), "    the previous trace was of another version, disc or emulator")
 	}
 	return nil
 }
@@ -198,12 +198,14 @@ func indentLines(text, prefix string) string {
 	return prefix + strings.Join(lines, "\n"+prefix) + "\n"
 }
 
-// sameTraceInputs reports whether two trace.txt are of one disc and emulator.
+// sameTraceInputs reports whether two trace.txt are of one version, disc and
+// emulator.
 func sameTraceInputs(a, b string) bool {
 	inputs := func(summary string) string {
 		var keep []string
 		for _, line := range strings.Split(summary, "\n") {
-			if strings.HasPrefix(line, "disc ") || strings.HasPrefix(line, "emulator ") || strings.HasPrefix(line, "session ") {
+			if strings.HasPrefix(line, "disc ") || strings.HasPrefix(line, "emulator ") || strings.HasPrefix(line, "session ") ||
+				strings.HasPrefix(line, "version ") {
 				keep = append(keep, line)
 			}
 		}
@@ -225,9 +227,10 @@ var traceLine = map[byte]*regexp.Regexp{
 	'Z': regexp.MustCompile(`^Z [0-9a-f]{8} [0-9a-f]{8}$`),
 	'P': regexp.MustCompile(`^P [0-9a-f]{8}$`),
 	'A': regexp.MustCompile(`^A suzuki_\w+ [0-9a-f]{8}$`),
-	'C': regexp.MustCompile(`^C Cd\w+ [0-9a-f]+ [0-9a-f]{8} [0-9a-f]{8}( [0-9a-f]{6})?$`),
+	'C': regexp.MustCompile(`^C (Cd\w+|StUnSetRing) [0-9a-f]+ [0-9a-f]{8} [0-9a-f]{8}( [0-9a-f]{6})?$`),
 	'c': regexp.MustCompile(`^c \d+ -?\d+$`),
-	'T': regexp.MustCompile(`^T -?\d+$`),
+	'T': regexp.MustCompile(`^T [0-9a-f]{8} -?\d+$`),
+	'r': regexp.MustCompile(`^r -?\d+$`),
 	'y': regexp.MustCompile(`^y Cd(Sync|Ready|ReadSync) -?\d+ [0-9a-f]{8}$`),
 	'G': regexp.MustCompile(`^G -?\d+$`),
 	'K': regexp.MustCompile(`^K -?\d+$`),
@@ -237,8 +240,9 @@ var traceLine = map[byte]*regexp.Regexp{
 var traceHeader = regexp.MustCompile(`^# fft-trace (\d+) (\S+)$`)
 
 // checkTraceEvents reads events.txt: its header, every line's shape, the
-// waits numbered in order, each with its return before the next begins, and
-// the last line's counts.
+// waits numbered in order, each with its return before the next begins, each
+// call (A, C) with its return before the next call or wait begins, and the
+// last line's counts.
 func checkTraceEvents(path string) (traceStats, error) {
 	var stats traceStats
 	file, err := os.Open(path)
@@ -248,7 +252,7 @@ func checkTraceEvents(path string) (traceStats, error) {
 	defer file.Close()
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 0, 4096), 1<<20)
-	open, ended := false, false
+	open, ended, calling := false, false, false
 	for scanner.Scan() {
 		line := scanner.Text()
 		stats.lines++
@@ -282,6 +286,9 @@ func checkTraceEvents(path string) (traceStats, error) {
 			if open {
 				return fail("a wait begins before the last returned")
 			}
+			if calling {
+				return fail("a wait begins inside a call")
+			}
 			if n, _ := strconv.Atoi(m[1]); n != stats.waits+1 {
 				return fail(fmt.Sprintf("wait %d after wait %d", n, stats.waits))
 			}
@@ -295,6 +302,16 @@ func checkTraceEvents(path string) (traceStats, error) {
 				return fail("a return of no wait")
 			}
 			open = false
+		case 'A', 'C':
+			if calling {
+				return fail("a call begins before the last returned")
+			}
+			calling = true
+		case 'r':
+			if !calling {
+				return fail("a return of no call")
+			}
+			calling = false
 		case 'B':
 			stats.frames++
 		case 'S':
@@ -310,6 +327,9 @@ func checkTraceEvents(path string) (traceStats, error) {
 		case 'E':
 			frames, _ := strconv.Atoi(m[1])
 			waits, _ := strconv.Atoi(m[2])
+			if calling {
+				return fail("the end inside a call")
+			}
 			if frames != stats.frames || waits != stats.waits {
 				return fail(fmt.Sprintf("the end counts %d frames and %d waits, the lines %d and %d", frames, waits, stats.frames, stats.waits))
 			}

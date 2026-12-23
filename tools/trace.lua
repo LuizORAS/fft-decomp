@@ -16,7 +16,7 @@
 -- decimal; CYCLES is the emulator's count of CPU cycles, CALLER the return
 -- address of a call, EPC the address an interrupt stopped.
 --
---   # fft-trace 1 SESSION          the first line
+--   # fft-trace 2 SESSION          the first line
 --   W N MODE CALLER VCOUNT CYCLES  the game's Nth wait, VSync(0) or VSync(n > 1), begins: ram.bin's record N
 --   w VALUE CYCLES                 the wait returns VALUE, the horizontal blanks since the previous wait
 --   O VALUE CALLER                 VSync(1) returns VALUE, the horizontal blanks since the last wait (the AI's
@@ -30,10 +30,15 @@
 --   P VALUE                        PadRead returns VALUE
 --   A NAME CALLER                  the game calls the sound driver's entry NAME
 --   C NAME A0 A1 CALLER [BYTES]    the game's CD command begins (CdRead, CdRead2, CdControl, CdControlF,
---                                  CdControlB), with the three parameter bytes A1 points to for a CdControl
+--                                  CdControlB), with the three parameter bytes A1 points to for a CdControl,
+--                                  or its StUnSetRing, which takes the drive's callbacks from the stream (A0
+--                                  and A1 0): a sector that came before it ran StCdInterrupt
 --   c INTR CYCLES                  CdRead's callback takes a sector (cb_read)
---   T CYCLES                       StCdInterrupt runs: the stream takes a sector, or puts one off while the
---                                  movie's MDEC output runs and takes it from the MDEC callback
+--   T CALLER CYCLES                StCdInterrupt runs: the stream takes a sector, or puts one off while the
+--                                  movie's MDEC output runs, and the MDEC callback (the game's CALLER, not the
+--                                  CD's interrupt in the library) takes it
+--   r VALUE                        the call of the last A or C line returns VALUE (v0, whatever the function
+--                                  returns); the lines between came during the call
 --   y NAME VALUE CALLER            the game's CdSync, CdReady or CdReadSync returns VALUE
 --   G VALUE                        StGetNext returns VALUE
 --   K CYCLES                       the opening movie's MDEC output callback
@@ -60,7 +65,7 @@ local bit = require('bit')
 local e = emulator
 local run = e.run
 
-local TRACE_VERSION = 1
+local TRACE_VERSION = 2
 -- Each library routine's jr ra, past its entry: the libraries' code is the
 -- same on every disc.
 local RETURNS = { VSync = 0x140, PadRead = 0x28, CdReadSync = 0xc4, CdSync = 0x18, CdReady = 0x18, StGetNext = 0xbc }
@@ -77,7 +82,8 @@ local DRIVER_ENTRIES = {
     'suzuki_sound_set_master_volume', 'suzuki_sound_set_sfx_volume', 'suzuki_sound_set_type',
     'suzuki_sound_stop_all_sfx', 'suzuki_sound_stop_sfx_channels',
 }
-local CD_COMMANDS = { 'CdRead', 'CdRead2', 'CdControl', 'CdControlF', 'CdControlB' }
+-- The game's LIBCD calls written as C lines.
+local CD_COMMANDS = { 'CdRead', 'CdRead2', 'CdControl', 'CdControlF', 'CdControlB', 'StUnSetRing' }
 
 local RAM_WORDS = 0x200000 / 4
 local SCRATCH_WORDS = 0x400 / 4
@@ -183,6 +189,17 @@ local function functionEnd(address)
     return finish
 end
 
+-- The return of a call written at its entry (A, C): r VALUE where it comes
+-- back, from a breakpoint at its return address that goes once it hits.
+local function returnAt(address)
+    table.insert(trace.hooks, PCSX.addBreakpoint(address, 'Exec', 4, 'trace return', function()
+        if run.finished then return false end
+        local ok, err = pcall(function() put('r %d', signed(regs().v0)) end)
+        if not ok then e.finish(3, 'trace error in a return: ' .. tostring(err)) end
+        return false
+    end))
+end
+
 local function range(first, past) return { e.address('main', first), e.address('main', past) } end
 local function inside(span, address) return address >= span[1] and address < span[2] end
 
@@ -243,7 +260,10 @@ local function arm()
     for _, name in ipairs(DRIVER_ENTRIES) do
         at(e.address('main', name), name, function(r)
             local caller = tonumber(r.ra)
-            if not inside(driver, caller) then put('A %s %08x', name, caller) end
+            if not inside(driver, caller) then
+                put('A %s %08x', name, caller)
+                returnAt(caller)
+            end
         end)
     end
 
@@ -252,16 +272,18 @@ local function arm()
         at(e.address('main', name), name, function(r)
             local caller = tonumber(r.ra)
             if inside(libraries, caller) then return end
-            local a1 = tonumber(r.a1)
+            local a0, a1 = tonumber(r.a0), tonumber(r.a1)
+            if name == 'StUnSetRing' then a0, a1 = 0, 0 end
             local bytes = ''
             if control and a1 >= 0x80000000 and a1 < 0x80200000 then
                 bytes = string.format(' %02x%02x%02x', e.read8(a1), e.read8(a1 + 1), e.read8(a1 + 2))
             end
-            put('C %s %x %08x %08x%s', name, tonumber(r.a0), a1, caller, bytes)
+            put('C %s %x %08x %08x%s', name, a0, a1, caller, bytes)
+            returnAt(caller)
         end)
     end
     at(e.address('main', 'cb_read'), 'cb_read', function(r) put('c %d %d', tonumber(r.a0), cycles()) end)
-    at(e.address('main', 'StCdInterrupt'), 'StCdInterrupt', function() put('T %d', cycles()) end)
+    at(e.address('main', 'StCdInterrupt'), 'StCdInterrupt', function(r) put('T %08x %d', tonumber(r.ra), cycles()) end)
     -- A poll pushes its caller, as VSync does: LIBCD's CdReadSync and
     -- StCdInterrupt call CdReady inside.
     for _, name in ipairs({ 'CdSync', 'CdReady', 'CdReadSync' }) do

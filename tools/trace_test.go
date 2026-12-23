@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-const testTraceEvents = `# fft-trace 1 orbonne
+const testTraceEvents = `# fft-trace 2 orbonne
 B bfc0441c 445833461
 W 1 0 8001f6ec 1 446446500
 S 8001dd10 446450000
@@ -26,18 +26,22 @@ O 133 8019d680
 N 2 80143c18
 P 00000800
 A suzuki_sound_play_sfx 80045364
+r 0
 C CdControl e 80057700 80045678 200000
+B 8005b2c8 447050000
+r 1
 C CdRead 1 80060000 8004569c
+r 1
 c 1 447100000
 y CdReadSync 0 800456a4
-T 447200000
+T 80024e3c 447200000
 G 1
 K 447300000
 Q 447400000
 Z 00000001 80042670
 W 2 2 801394d8 3 447500000
 w 9 447600000
-E 3 2
+E 4 2
 `
 
 func TestTraceEventsAreChecked(t *testing.T) {
@@ -48,15 +52,15 @@ func TestTraceEventsAreChecked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stats.session != "orbonne" || stats.waits != 2 || stats.frames != 3 || stats.ticks != 1 || stats.budgets != 1 ||
+	if stats.session != "orbonne" || stats.waits != 2 || stats.frames != 4 || stats.ticks != 1 || stats.budgets != 1 ||
 		stats.rolls != 2 || stats.sectors != 1 || stats.stream != 1 {
 		t.Fatalf("stats %+v", stats)
 	}
 	for name, broken := range map[string]string{
-		"no header":            strings.Replace(testTraceEvents, "# fft-trace 1 orbonne\n", "", 1),
-		"another version":      strings.Replace(testTraceEvents, "fft-trace 1", "fft-trace 2", 1),
-		"no end":               strings.Replace(testTraceEvents, "E 3 2\n", "", 1),
-		"wrong end":            strings.Replace(testTraceEvents, "E 3 2", "E 3 3", 1),
+		"no header":            strings.Replace(testTraceEvents, "# fft-trace 2 orbonne\n", "", 1),
+		"another version":      strings.Replace(testTraceEvents, "fft-trace 2", "fft-trace 1", 1),
+		"no end":               strings.Replace(testTraceEvents, "E 4 2\n", "", 1),
+		"wrong end":            strings.Replace(testTraceEvents, "E 4 2", "E 4 3", 1),
 		"a wait skipped":       strings.Replace(testTraceEvents, "W 2 2", "W 3 2", 1),
 		"no return":            strings.Replace(testTraceEvents, "w 7 446600000\n", "", 1),
 		"a return of no wait":  strings.Replace(testTraceEvents, "R 8005b2c4\nB", "w 1 1\nB", 1),
@@ -64,6 +68,10 @@ func TestTraceEventsAreChecked(t *testing.T) {
 		"an unknown kind":      strings.Replace(testTraceEvents, "G 1", "X 1", 1),
 		"a misshapen line":     strings.Replace(testTraceEvents, "P 00000800", "P 800", 1),
 		"a line after the end": testTraceEvents + "B 00000000 1\n",
+		"a call not returned":  strings.Replace(testTraceEvents, "r 0\n", "", 1),
+		"a return of no call":  strings.Replace(testTraceEvents, "P 00000800\n", "P 00000800\nr 0\n", 1),
+		"a wait in a call":     strings.Replace(testTraceEvents, "r 1\nc 1", "W 2 0 801394d8 3 447080000\nw 1 447090000\nr 1\nc 1", 1),
+		"the end in a call":    strings.Replace(testTraceEvents, "w 9 447600000\n", "w 9 447600000\nA suzuki_sound_quit 80045364\n", 1),
 	} {
 		writeTestFile(t, path, []byte(broken))
 		if _, err := checkTraceEvents(path); err == nil {
@@ -120,12 +128,15 @@ func TestTraceRAMRecordsRebuildTheMemory(t *testing.T) {
 }
 
 func TestTraceSummariesCompareOnlyLikeRuns(t *testing.T) {
-	a := "session orbonne\ndisc d.cue 1\nemulator e\nframes 2\n"
+	a := "session orbonne\nversion 2\ndisc d.cue 1\nemulator e\nframes 2\n"
 	if !sameTraceInputs(a, strings.Replace(a, "frames 2", "frames 3", 1)) {
 		t.Fatal("two runs of one disc and emulator are not alike")
 	}
 	if sameTraceInputs(a, strings.Replace(a, "emulator e", "emulator f", 1)) {
 		t.Fatal("runs of two emulators are alike")
+	}
+	if sameTraceInputs(a, strings.Replace(a, "version 2", "version 3", 1)) {
+		t.Fatal("traces of two versions are alike")
 	}
 	if sameTraceInputs("session orbonne\ndisc d.cue 1\n", "session orbonne\ndisc d.cue 1\n") {
 		t.Fatal("runs of an unknown emulator are alike")

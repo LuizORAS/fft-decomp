@@ -278,6 +278,10 @@ trace: ## Record one of make smoke's sessions in PCSX-Redux for the native port'
 port-route: port-image ## Run the native port's program over scus-94221.bin along make smoke's route as far as it goes, a new game to the save on a memory card image, then Continue to Gariland's deployment, after make build EDITION=port; compare its title and first battle pictures with make smoke EDITION=dc's pixel for pixel and print how far the others are (about 5 minutes; output, pictures and card in build/port/linux32/route)
 	@$(PORT_TOOLS) port-route
 
+.PHONY: port-replay
+port-replay: port-image ## After make trace EDITION=dc [SESSION=s] and make build EDITION=port: the linux32 program over scus-94221.bin follows the emulator's trace on PSY-Z's replay clock, each call of the game checked against the trace's and each interrupt where the trace has it, then its RAM at each wait is compared with the emulator's through the two discs' links (outside CI; output in build/port/linux32/replay/SESSION)
+	@$(PORT_TOOLS) port-replay --session="$(SESSION)"
+
 .PHONY: scenario
 scenario: DOCKER_VOLUMES = --volume "$(abspath $(SAVES)):/saves:ro"
 scenario: ## Run tools/scenarios/NAME.lua in PCSX-Redux on the original and the Developer's Cut disc, after make build EDITION=dc (PCSX_REDUX=path; SAVES=dir holds its memory card save, default ~/fft-saves; CACHE=0 runs its setup again; logs, screenshots and cached situations in build/scenarios)

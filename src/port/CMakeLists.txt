@@ -30,7 +30,9 @@ add_subdirectory(${FFT_ROOT}/external/psyz/psyz psyz)
 # kept after a read through its pointer (GCC 2.6.3 had no pass that deletes
 # it; the game tests some pointers after reading through them, and a read
 # through a null pointer reads the kernel area, which memory.c gives it)
-# and, on Windows, GCC's bit-field layout, which the size asserts check. A
+# and, on Windows, GCC's bit-field layout, which the size asserts check. Each
+# call returns to its caller, as GCC 2.6.3 made no sibling calls: the return
+# address names the function that calls (the replay's check, replay.c). A
 # call to an undeclared function fails, as make decl-check fails on one in
 # the code the PS1 builds.
 # Each global is its PS1 address, a constant in the instruction, so the code
@@ -41,7 +43,7 @@ function(fft_port_game target)
     target_compile_definitions(${target} PRIVATE ${FFT_PORT_OPTIONS})
     target_compile_options(${target} PRIVATE
         -undef -nostdinc -funsigned-char -fwrapv -fno-strict-aliasing -fcommon
-        -fno-delete-null-pointer-checks -fno-isolate-erroneous-paths-dereference
+        -fno-delete-null-pointer-checks -fno-isolate-erroneous-paths-dereference -fno-optimize-sibling-calls
         -Werror=implicit-function-declaration)
     if(WIN32)
         target_compile_options(${target} PRIVATE -mno-ms-bitfields)
@@ -155,14 +157,15 @@ fft_port_platform(fft_loader_test)
 target_link_libraries(fft_loader_test PRIVATE fft_loader fft_platform)
 fft_port_program(fft_loader_test)
 
-# The program: its main (main.c), a run's script (run.c), and what make
+# The program: its main (main.c), a run's script (run.c), the replay of an
+# emulator's trace (replay.c), and what make
 # build EDITION=port writes from target/ once the game is compiled: the
 # copies of the game's functions (link/objects.rsp, rewritten whenever a copy
 # is), each row's function and the marks around the game's code
 # (link/native.c), the traps and stops (link/traps.c) and the globals at
 # their PS1 addresses (link/globals.ld, a script that adds to the linker's
 # own).
-add_executable(fft_port EXCLUDE_FROM_ALL main.c run.c ${CMAKE_BINARY_DIR}/link/native.c $<TARGET_OBJECTS:fft_traps>)
+add_executable(fft_port EXCLUDE_FROM_ALL main.c replay.c run.c ${CMAKE_BINARY_DIR}/link/native.c $<TARGET_OBJECTS:fft_traps>)
 fft_port_platform(fft_port)
 target_link_options(fft_port PRIVATE @${CMAKE_BINARY_DIR}/link/objects.rsp ${CMAKE_BINARY_DIR}/link/globals.ld)
 set_property(TARGET fft_port PROPERTY LINK_DEPENDS ${CMAKE_BINARY_DIR}/link/objects.rsp ${CMAKE_BINARY_DIR}/link/globals.ld)
