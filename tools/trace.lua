@@ -190,14 +190,25 @@ local function functionEnd(address)
 end
 
 -- The return of a call written at its entry (A, C): r VALUE where it comes
--- back, from a breakpoint at its return address that goes once it hits.
+-- back, from a breakpoint at its return address that writes it once after
+-- each call. Each return address keeps its one breakpoint: a breakpoint
+-- for each call ran out of the callbacks PCSX-Redux's Lua holds in the
+-- new-game session.
+local returns = {}
 local function returnAt(address)
-    table.insert(trace.hooks, PCSX.addBreakpoint(address, 'Exec', 4, 'trace return', function()
-        if run.finished then return false end
-        local ok, err = pcall(function() put('r %d', signed(regs().v0)) end)
-        if not ok then e.finish(3, 'trace error in a return: ' .. tostring(err)) end
-        return false
-    end))
+    local pending = returns[address]
+    if not pending then
+        pending = { call = false }
+        returns[address] = pending
+        table.insert(trace.hooks, PCSX.addBreakpoint(address, 'Exec', 4, 'trace return', function()
+            if run.finished or not pending.call then return true end
+            pending.call = false
+            local ok, err = pcall(function() put('r %d', signed(regs().v0)) end)
+            if not ok then e.finish(3, 'trace error in a return: ' .. tostring(err)) end
+            return true
+        end))
+    end
+    pending.call = true
 end
 
 local function range(first, past) return { e.address('main', first), e.address('main', past) } end

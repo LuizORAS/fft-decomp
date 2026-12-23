@@ -7,7 +7,7 @@
  *
  *   fft_port [--stop-at-main | --stop-at FUNCTION] [--frames N] [--tap BUTTONS | --step STEP...]
  *            [--battle-wait] [--battle-effect ID] [--shot FILE] [--shots DIR] [--card1 FILE] [--card2 FILE] [BIN]
- *   fft_port --replay DIR [--shot FILE] [--card1 FILE] [--card2 FILE] [BIN]
+ *   fft_port --replay DIR [--battle-effect ID] [--shot FILE] [--card1 FILE] [--card2 FILE] [BIN]
  *
  * BIN is scus-94221.bin in the current directory when not given; the game
  * reads its sectors through PSY-Z's CD, which asks the loader for them. With
@@ -25,8 +25,9 @@
  * (.mcd, 128 KiB, made formatted when FILE does not exist) in the first and
  * the second port; without one, the port's card is a directory, bu00 or
  * bu10. With --replay the game follows the emulator's trace in DIR on PSY-Z's
- * replay clock (replay.h), and the program ends with status 0 at its end and
- * 6 where the game parts from it.
+ * replay clock (replay.h), with --battle-effect as the emulator's session
+ * played it, and the program ends with status 0 at its end and 6 where the
+ * game parts from it.
  * The program ends with status 2 when it cannot start (the memory, the disc,
  * the renderer or an option), 3 on a fault memory.c does not do again or a thread
  * threads.c cannot run, 4 when the game reaches a trap, a function the port
@@ -67,7 +68,7 @@ static int usage(const char* program) {
     fprintf(stderr,
         "usage: %s [--stop-at-main | --stop-at FUNCTION] [--frames N] [--tap BUTTONS | --step STEP...]\n"
         "  [--battle-wait] [--battle-effect ID] [--shot FILE] [--shots DIR] [--card1 FILE] [--card2 FILE] [BIN]\n"
-        "       %s --replay DIR [--shot FILE] [--card1 FILE] [--card2 FILE] [BIN]\n",
+        "       %s --replay DIR [--battle-effect ID] [--shot FILE] [--card1 FILE] [--card2 FILE] [BIN]\n",
         program, program);
     return 2;
 }
@@ -119,7 +120,7 @@ int main(int argc, char** argv) {
             return usage(argv[0]);
         }
     }
-    if (replay && (stop_at || stop_at_main || taps || step_count || battle_wait || battle_effect || frames)) {
+    if (replay && (stop_at || stop_at_main || taps || step_count || battle_wait || frames)) {
         return usage(argv[0]);
     }
     if (!port_memory_init()) {

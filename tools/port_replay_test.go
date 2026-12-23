@@ -39,6 +39,10 @@ func TestReplayFunctionWordsCompareByName(t *testing.T) {
 	if sameFunction(nil, m, 0x800235ac) {
 		t.Error("a word of no function is the row")
 	}
+	effect := &replayModule{spec: &moduleSpec{ID: "effect-e004"}, entries: map[uint32]string{0x801c2500: "effect_update_ring_stack_mesh"}}
+	if !sameFunction([]string{"effect_e004.effect_update_ring_stack_mesh"}, effect, 0x801c2500) {
+		t.Error("the program's copy of an effect's row is not the row")
+	}
 }
 
 func TestReplayAddressesGoBackToTheOriginal(t *testing.T) {
@@ -75,6 +79,44 @@ func TestReplayReadsAreRead(t *testing.T) {
 		writeTestFile(t, path, []byte(text))
 		if _, err := readReplayReads(path); err == nil {
 			t.Errorf("%s: no error", name)
+		}
+	}
+}
+
+func TestReplayInitRecordsLeaveTheirUnsetBytesOut(t *testing.T) {
+	const record, secondary = 0x80100000, 0x80100100
+	m := &replayModule{inits: []replayInit{
+		{whole: true, count: 1, stride: 200, at: record},
+		{count: 2, stride: 0x54, at: secondary},
+	}}
+	ram := new(traceMemory)
+	set := func(addr, value uint32) { ram.ram[(addr-traceRAMBase)/4] = value }
+	// One target, a unit, and two spectators; the second record's target
+	// is a tile.
+	set(record, 1|2<<16)
+	set(secondary+0x54+0x18, 1<<16)
+	for _, want := range []struct {
+		addr, mask uint32
+		why        string
+	}{
+		{record, 0, "the counts"},
+		{record + 4, 0, "the unit's type and id"},
+		{record + 8, 0xffffffff, "the unit's record past its result"},
+		{record + 12, 0xffffffff, "the unit's end and the next target past target_count"},
+		{record + 0xa4, 0xff000000, "the caster's type and id, then its result"},
+		{record + 0xac, 0x0000ffff, "the caster's end, then the two spectators"},
+		{record + 0xb0, 0xffffffff, "the spectators past spectator_count"},
+		{record + 0xbc, 0x0000ffff, "the tile's type"},
+		{record + 0xc4, 0x0000ffff, "the tile's padding, then the used weapon"},
+		{secondary + 0x10, 0xff000000, "the caster's type and id, then its result"},
+		{secondary + 0x1c, 0xffffff00, "a unit target's id, then its result on"},
+		{secondary + 0x54 + 0x1c, 0, "a tile target's coordinates"},
+		{secondary + 0x54 + 0x20, 0xffff0000, "a tile target's padding"},
+		{secondary + 0x24, 0x0000ffff, "the used weapon"},
+		{secondary + 0x54*2, 0, "past the records"},
+	} {
+		if mask := m.initUnset(ram, want.addr); mask != want.mask {
+			t.Errorf("%08x (%s): mask %08x, want %08x", want.addr, want.why, mask, want.mask)
 		}
 	}
 }

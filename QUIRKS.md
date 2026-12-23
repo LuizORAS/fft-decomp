@@ -383,6 +383,16 @@ An entry an edition changes keeps describing the retail code and ends with
   system function opens entries 0x09, 0x0d, 0x16, 0x17 (the only way to 0x18)
   or the four no-act turn menus (0x20, 0x21, 0x32, 0x33), yet the confirm-move
   threads reject Move for 0x21 and 0x33.
+- `battle_menu_resolve_selection` looks the item up in
+  `ability_list.ids` also when it is `MENU_SELECTION_NONE` (0xfffe), unless the
+  skillset is one of the six that take no list entry, and keeps the low nine
+  bits of the halfword 0x1fffc bytes past the list as the selected action's
+  ability and in `g_battle_menu_resolved_item_or_ability`. The turn menu's Wait
+  (row 2) comes there with skillset 0, seven times in
+  `make trace SESSION=new-game`'s run, which waits on each of Ramza's turns, and
+  the halfword lies in the overlay window, so its value follows the disc's
+  layout: the original's code there gives 8 and the Developer's Cut's 0x10.
+  What reads the value after a Wait was not traced.
 - `world_item_build_category_list` and `world_shop_build_item_list` treat
   filters 0 and 1 (the two hand slots) identically.
 - The fur shop's "sell" list (`world_shop_run_fur_sell_list_step`) sells
@@ -468,7 +478,10 @@ An entry an edition changes keeps describing the retail code and ends with
 - `suzuki_smd_set_instrument`: the waveset kept on the Suzuki heap is the
   0xb30-byte header of WAVESET.WD (176 instruments), and most music channels
   end with Instrument 0xFF before End Bar, so entry 255 is read 0x4f0 bytes
-  past the copy.
+  past the copy. In `make trace SESSION=new-game`'s run its last word there
+  is a pointer into the music data at `g_main_heap_smd_base`, so the sustain
+  level and attack mode it loads follow the disc's layout: the Developer's
+  Cut's area lies 0xa0 bytes later.
 - `world_item_cash_out_excess_inventory` walks ids below `ITEM_ID_END - 1`, so
   Phoenix Downs (0xfd, the last item) over 99 are never cashed out; every
   other item walk runs to `ITEM_ID_END`.
@@ -644,6 +657,30 @@ An entry an edition changes keeps describing the retail code and ends with
   carry it on. Nothing draws with it: the light matrix reaches the GTE through
   `MulMatrix0` and `SetLightMatrix`, which take its rotation alone, and no code
   reads `color_matrices[2]`.
+- Records copied whole from a local the game fills only in part keep what the
+  stack held in the rest, which differs from run to run on another machine
+  (`make port-replay` leaves these bytes out): the background gradient's fades
+  (`battle_map_transition_background_gradient`,
+  `battle_map_blend_background_gradient_color`, `battle_map_update_animations`)
+  set the red, green and blue of the colors they pass
+  `MAP_LIGHT_COMMAND_SET_BACKGROUND_GRADIENT`, never `cd`, which
+  `g_battle_map_background_gradient_colors` and its copies keep;
+  `battle_unit_get_tile_center_and_height_by_battle_id` leaves the padding of
+  the position it returns, which `battle_effect_list_valid_unit_targeting_data`
+  copies into its obstacle list in the scratchpad; and the effect camera's
+  keyframe moves (`battle_camera_start_parent_keyframe_moves`,
+  `battle_camera_start_child_keyframe_moves`) pass
+  `battle_camera_execute_zoom_command` a zoom whose three coordinates alone
+  `battle_effect_convert_svector_to_vector` sets, and its padding goes on into
+  `g_battle_effect_camera_zoom_target` and `g_battle_effect_camera_zoom_start`.
+  No code reads the `cd` bytes or the paddings.
+- `battle_effect_request_action_effect` fills its init record only as far as
+  what it holds: the bytes a target's type does not use, the targets past
+  `target_count`, the caster's result, the spectators past `spectator_count`
+  and the tile's type and padding are what the stack held.
+  `battle_effect_request_ability_effect` copies the record whole into
+  `g_battle_effect_coord_data`, and `battle_effect_init_secondary` its caster
+  and targets into the secondary effects' records.
 - `src/battle/battle_ai_evaluate_self_target_origins.c`: suspension during the
   first origin's target search marks the second-origin stage, so resuming skips
   the moved-origin pass. War of the Lions (PSP) does the same.

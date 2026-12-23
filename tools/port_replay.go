@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"debug/elf"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"flag"
@@ -17,6 +18,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -48,11 +50,29 @@ func (config *projectConfig) portBase(port *buildEdition) *buildEdition {
 	return nil
 }
 
+// portReplaySession is what the program does in a session beside the trace,
+// as the emulator's script did it there: the ability the first effect
+// request plays (--battle-effect, none when empty) and whether the first
+// port has a card, made new as slot 1's is in the emulator's run, which
+// starts without one.
+type portReplaySession struct {
+	effect string
+	card   bool
+}
+
+// The sessions of tools/trace.lua: the new game's battle plays Cure 4's
+// effect at its first effect request (tools/smoke.lua's INJECTED_ABILITY)
+// and saves to the card.
+var portReplaySessions = map[string]portReplaySession{
+	"orbonne":  {},
+	"new-game": {effect: "0x004", card: true},
+}
+
 // portReplayCommand is make port-replay: after make trace EDITION=dc
 // SESSION=S and make build EDITION=port, the replay in
 // build/port/linux32/replay/S: the events and names it follows, the
-// program's output (replay.out), its RAM (ram.bin) and the comparison
-// (compare.txt).
+// program's output (replay.out), its RAM (ram.bin), the comparison
+// (compare.txt) and the session's card (memcard1.mcd).
 func (p project) portReplayCommand(args []string) error {
 	flags := flag.NewFlagSet("port-replay", flag.ContinueOnError)
 	name := flags.String("edition", "port", "the edition that builds PORT whose program follows the trace")
@@ -114,7 +134,15 @@ func (p project) portReplayCommand(args []string) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Minute)
 	started := time.Now()
-	output, runErr := exec.CommandContext(ctx, program, "--replay", replay, "--shot", filepath.Join(replay, "end.png"), bin).CombinedOutput()
+	options := []string{"--replay", replay, "--shot", filepath.Join(replay, "end.png")}
+	run := portReplaySessions[*session]
+	if run.effect != "" {
+		options = append(options, "--battle-effect", run.effect)
+	}
+	if run.card {
+		options = append(options, "--card1", filepath.Join(replay, "memcard1.mcd"))
+	}
+	output, runErr := exec.CommandContext(ctx, program, append(options, bin)...).CombinedOutput()
 	cancel()
 	if err := os.WriteFile(filepath.Join(replay, "replay.out"), output, 0o644); err != nil {
 		return err
@@ -278,6 +306,12 @@ type replayModule struct {
 	left        []replaySpan
 	vlc         []uint32
 	traceStacks []replaySpan
+	// The bytes of each word that hold a copy of what a local the game
+	// leaves unset held (replayUnset, replayScratchCopies), and the copies of
+	// the effects' init records, whose unset bytes follow what they hold
+	// (replayInits).
+	unset map[uint32]uint32
+	inits []replayInit
 }
 
 // replayDecoders are what the opening movie's decoders write otherwise in
@@ -311,11 +345,15 @@ var replayKept = map[string][]string{
 	"world":      {"g_thread_call_saved_ra"},
 }
 
-// replayUnset are words that hold what a local the game leaves unset held:
-// stack garbage, other on each side. battle_map_dispatch_gns_resource passes
-// battle_map_set_light_matrices a matrix whose translation it never sets, so
-// the light matrix's translation, the copies of it and the lightning state's
-// third matrix's hold it (QUIRKS.md).
+// replayUnset are bytes that hold what a local the game leaves unset held:
+// stack garbage, other on each side (QUIRKS.md).
+// battle_map_dispatch_gns_resource passes battle_map_set_light_matrices a
+// matrix whose translation it never sets, so the light matrix's translation,
+// the copies of it and the lightning state's third matrix's hold it; the
+// background gradient's fades set only the red, green and blue of the colors
+// they pass MAP_LIGHT_COMMAND_SET_BACKGROUND_GRADIENT, so the gradient's cd
+// bytes and the copies of them hold it; the effect camera's zoom vectors
+// take the padding of a local whose three coordinates alone are set.
 var replayUnset = map[string][]struct {
 	name          string
 	offset, bytes uint32
@@ -327,16 +365,78 @@ var replayUnset = map[string][]struct {
 		{"g_battle_map_light_transition_target_light_matrix", 0x14, 12},
 		{"g_battle_script_light_base_direction_matrix", 0x14, 12},
 		{"g_battle_map_lightning_state", 0x58, 12},
+		{"g_battle_map_background_gradient_colors", 3, 1},
+		{"g_battle_map_background_gradient_colors", 7, 1},
+		{"g_battle_map_saved_background_gradient_first", 3, 1},
+		{"g_battle_map_saved_background_gradient_second", 3, 1},
+		{"g_battle_map_lightning_state", 0x87, 1},
+		{"g_battle_map_lightning_state", 0x8b, 1},
+		{"g_battle_map_background_gradient_transition", 0x3b, 1},
+		{"g_battle_map_background_gradient_transition", 0x3f, 1},
+		{"g_battle_effect_camera_zoom_target", 0xc, 4},
+		{"g_battle_effect_camera_zoom_start", 0xc, 4},
+	},
+}
+
+// replayScratchUnset are the scratchpad's bytes, by offset, that hold a copy
+// of what a local the game leaves unset held while the module is in RAM:
+// battle_effect_list_valid_unit_targeting_data copies whole into its
+// obstacle list (0x1a, eight bytes each) the positions whose padding
+// battle_unit_get_tile_center_and_height_by_battle_id leaves unset.
+var replayScratchUnset = map[string][]replaySpan{
+	"battle": func() []replaySpan {
+		var pads []replaySpan
+		for slot := uint32(0); slot < 21; slot++ {
+			pads = append(pads, replaySpan{0x20 + 8*slot, 0x22 + 8*slot, "a unit's position's padding"})
+		}
+		return pads
+	}(),
+}
+
+// replayScratchCopies are where the game copies the whole scratchpad, with
+// what the routines in assembly keep there (replayScratchSaves) and the
+// copies of unset locals (replayScratchUnset): the AI's pathfinding keeps it
+// while it waits for the next frame's budget.
+var replayScratchCopies = map[string][]string{
+	"battle": {"g_battle_ai_unit_snapshot_storage"},
+}
+
+// replayInit is a copy of the effects' init record
+// (battle_effect_secondary_init_t), which battle_effect_request_action_effect
+// builds on the stack and fills only as far as what it holds: a target's
+// record past the bytes its type uses, the records past target_count, the
+// caster's result, the spectators past spectator_count and the tile's type
+// and padding are unset (QUIRKS.md). whole is the copy of the record;
+// otherwise a secondary effect's record, which copies its caster to 0x10, a
+// target to 0x1a and the used weapon to 0x24.
+type replayInit struct {
+	name   string
+	whole  bool
+	count  uint32
+	stride uint32
+	at     uint32 // in a module's view, the copy's port address
+}
+
+// replayInits are the copies of the effects' init records:
+// battle_effect_request_ability_effect copies it whole for the ability's
+// effect, and battle_effect_init_secondary a caster and a target into each
+// of the secondary effects' records.
+var replayInits = map[string][]replayInit{
+	"battle": {
+		{name: "g_battle_effect_coord_data", whole: true, count: 1, stride: 200},
+		{name: "g_battle_effect_secondary_data", count: 17, stride: 0x54},
 	},
 }
 
 // replayScratchSaves are where BATTLE's and WORLD's routines in assembly that
-// keep their registers in the scratchpad instead of a stack frame put them
-// (s0-s7 from its start, then v0 and v1, or v0, v1 and s8 from 0x50): their
-// C twins keep them in a frame.
+// keep their registers and locals in the scratchpad instead of a stack frame
+// put them: s0-s7 from its start, then two locals, v0, v1 and s8 from 0x50,
+// and the glyph blitters' other locals at 0x30-0x3c and 0x48-0x4c. Their C
+// twins keep them in a frame.
 var replayScratchSaves = []replaySpan{
-	{traceScratchBase, traceScratchBase + 0x28, "registers a routine in assembly keeps in the scratchpad"},
-	{traceScratchBase + 0x50, traceScratchBase + 0x5c, "registers a routine in assembly keeps in the scratchpad"},
+	{traceScratchBase, traceScratchBase + 0x28, "what a routine in assembly keeps in the scratchpad"},
+	{traceScratchBase + 0x30, traceScratchBase + 0x40, "what a routine in assembly keeps in the scratchpad"},
+	{traceScratchBase + 0x48, traceScratchBase + 0x5c, "what a routine in assembly keeps in the scratchpad"},
 }
 
 // threadSlots is the slots of a thread table: sixteen, and WORLD's tutorial
@@ -391,16 +491,74 @@ func (m *replayModule) skips(addr uint32) string {
 	return ""
 }
 
+// initUnset reports the bytes of the word at addr, a port address, that a
+// copy of an effect init record leaves unset, as the port's copy's
+// target_count, spectator_count and target types give them.
+func (m *replayModule) initUnset(ram *traceMemory, addr uint32) uint32 {
+	at := func(a uint32) uint32 { return ram.word(a&^3) >> (8 * (a & 3)) & 0xff }
+	half := func(a uint32) uint32 { return at(a) | at(a+1)<<8 }
+	mask := uint32(0)
+	unset := func(start, end uint32) {
+		for a := max(start, addr); a < min(end, addr+4); a++ {
+			mask |= 0xff << (8 * (a & 3))
+		}
+	}
+	// target leaves unset what a target record (battle_effect_target_t) of
+	// the type it holds does not use: a unit's past its id and result, a
+	// tile's padding.
+	target := func(record uint32) {
+		switch half(record) {
+		case 0:
+			unset(record+4, record+10)
+		case 1:
+			unset(record+8, record+10)
+		}
+	}
+	for _, init := range m.inits {
+		if addr+4 <= init.at || addr >= init.at+init.count*init.stride {
+			continue
+		}
+		record := init.at + (addr-init.at)/init.stride*init.stride
+		if !init.whole {
+			// battle_effect_set_secondary's init record leaves the target's
+			// result and the used weapon unset as well.
+			unset(record+0x13, record+0x1a) // the caster's result on
+			switch half(record + 0x1a) {
+			case 0:
+				unset(record+0x1d, record+0x24)
+			case 1:
+				unset(record+0x22, record+0x24)
+			}
+			unset(record+0x24, record+0x26)
+			continue
+		}
+		count, spectators := half(record), at(record+2)
+		for i := uint32(0); i < 16; i++ {
+			if i < count {
+				target(record + 4 + 10*i)
+			} else {
+				unset(record+4+10*i, record+14+10*i)
+			}
+		}
+		unset(record+0xa4+3, record+0xae) // the caster's result on
+		unset(record+0xae+spectators, record+0xbc)
+		unset(record+0xbc, record+0xbe) // the tile's type
+		unset(record+0xc4, record+0xc6) // and padding
+	}
+	return mask
+}
+
 // sameFunction reports whether one of the port's names for a function is the
 // module's function row at addr, by its name or the module's copy of it
-// (MODULE.NAME).
+// (MODULE.NAME, the module's id with _ for - in the program's symbols).
 func sameFunction(names []string, m *replayModule, addr uint32) bool {
 	entry, ok := m.entries[addr]
 	if !ok {
 		return false
 	}
+	copied := strings.ReplaceAll(m.spec.ID, "-", "_") + "." + entry
 	for _, name := range names {
-		if name == entry || name == m.spec.ID+"."+entry {
+		if name == entry || name == m.spec.ID+"."+entry || name == copied {
 			return true
 		}
 	}
@@ -478,9 +636,34 @@ func (p project) replayModules(config *projectConfig, used map[string]bool) map[
 		if m.ID == "battle" || m.ID == "world" {
 			view.left = append(view.left, replayScratchSaves...)
 		}
+		view.unset = map[uint32]uint32{}
+		unsetBytes := func(start, end uint32) {
+			for at := start; at < end; at++ {
+				view.unset[at&^3] |= 0xff << (8 * (at & 3))
+			}
+		}
 		for _, unset := range replayUnset[m.ID] {
 			if at, ok := resolver.exported[m.ID][unset.name]; ok {
-				view.left = append(view.left, replaySpan{at + unset.offset, at + unset.offset + unset.bytes, "a copy of a local the game leaves unset"})
+				unsetBytes(at+unset.offset, at+unset.offset+unset.bytes)
+			}
+		}
+		for _, span := range replayScratchUnset[m.ID] {
+			unsetBytes(traceScratchBase+span.start, traceScratchBase+span.end)
+		}
+		for _, name := range replayScratchCopies[m.ID] {
+			if at, ok := resolver.exported[m.ID][name]; ok {
+				for _, span := range replayScratchSaves {
+					unsetBytes(at+span.start-traceScratchBase, at+span.end-traceScratchBase)
+				}
+				for _, span := range replayScratchUnset[m.ID] {
+					unsetBytes(at+span.start, at+span.end)
+				}
+			}
+		}
+		for _, init := range replayInits[m.ID] {
+			if at, ok := resolver.exported[m.ID][init.name]; ok {
+				init.at = at
+				view.inits = append(view.inits, init)
 			}
 		}
 		if threads, ok := resolver.exported[m.ID]["g_thread_contexts"]; ok {
@@ -529,22 +712,27 @@ type replayDifference struct {
 }
 
 // compareReplay compares the port's RAM at each wait with the trace's, and
-// writes the report to out: the waits with words that differ, each word by
-// its name (MODULE.GLOBAL+OFFSET) with both values. A module is in RAM when
-// the port's RAM holds its first function's bytes; its addresses, and the
-// words that point into it, are taken through the two discs' links; a word
-// that holds one of the port's functions equals one that holds the function
-// row of that name on the trace's disc, and a primitive's tag one whose link
-// goes the same way. Left out: the kernel's area (the
+// writes the report to out: the waits with words that differ, each word by its
+// name (MODULE.GLOBAL+OFFSET) with both values, and each name from the first
+// wait it differs at. A module is in RAM when the port's RAM holds its first
+// function's bytes; its addresses, and the words that point into it, are taken
+// through the two discs' links; a word that holds one of the port's functions
+// equals one that holds the function row of that name on the trace's disc,
+// also of a module no longer in RAM (an effect's callbacks), and a primitive's
+// tag one whose link goes the same way. Left out: the kernel's area (the
 // BIOS's; the port has none), the stack the PS1's start-up gives the game and
-// the stack pointer a reset goes back to (the port runs on stacks of its
-// own), the threads' saved registers and stacks (g_thread_contexts), each
-// resident module's code and .rodata and its function words, and a read's
-// buffer in the records that hold it partly read (reads, from the replay's
-// reads.txt), which is compared whole at the next, the bytes a read gives
-// past the file of the module it loads until the game writes them, the
-// game heap's cells free on both sides, and what the movie's decoders write
-// otherwise (replayDecoders).
+// the stack pointer a reset goes back to (the port runs on stacks of its own),
+// the threads' saved registers and stacks (g_thread_contexts), each resident
+// module's code and .rodata and its function words, and a read's buffer in the
+// records that hold it partly read (reads, from the replay's reads.txt), which
+// is compared whole at the next, the bytes a read gives past the file of the
+// module it loads until the game writes them, the game heap's cells free on
+// both sides, what the movie's decoders write otherwise (replayDecoders), what
+// the routines in assembly keep that their C twins leave to the platform or to
+// a frame (replayKept, replayScratchSaves), the bytes that hold a copy of what
+// a local the game leaves unset held (replayUnset, replayScratchUnset,
+// replayScratchCopies, replayInits), and what a module no longer in RAM left
+// in the room the game has not written over, as each disc's file holds it.
 func (p project) compareReplay(config *projectConfig, tracePath, portPath, out string, used map[string]bool, natives map[uint32][]string, reads []replayRead) (string, error) {
 	modules := p.replayModules(config, used)
 	var checks []residentCheck
@@ -600,18 +788,11 @@ func (p project) compareReplay(config *projectConfig, tracePath, portPath, out s
 	var report strings.Builder
 	firstWait, waits, compared, listed := uint32(0), 0, 0, 0
 	worst := map[string]int{}
+	first := map[string]string{}
 	shown := ""
 	ended := ""
 
-	word := func(m *traceMemory, addr uint32) uint32 {
-		if addr >= traceRAMBase && addr < traceRAMBase+traceRAMBytes {
-			return m.ram[(addr-traceRAMBase)/4]
-		}
-		if addr >= traceScratchBase && addr < traceScratchBase+traceScratchSize {
-			return m.scratch[(addr-traceScratchBase)/4]
-		}
-		return 0
-	}
+	word := (*traceMemory).word
 	cellFree := func(cell uint32) bool {
 		byteAt := func(m *traceMemory, addr uint32) uint32 { return word(m, addr&^3) >> (8 * (addr & 3)) & 0xff }
 		return heapKnown && byteAt(&portRAM, heapTable+cell) == 0 && byteAt(&traceRAM, traceHeapTable+cell) == 0
@@ -686,6 +867,51 @@ func (p project) compareReplay(config *projectConfig, tracePath, portPath, out s
 		}
 		return fmt.Sprintf("0x%08x", addr)
 	}
+	// images are each module's file on the two discs, read when a word is
+	// first taken for what the module left in RAM.
+	images := map[string][2][]byte{}
+	imageOf := func(m *replayModule) [2][]byte {
+		files, ok := images[m.spec.ID]
+		if !ok {
+			files[0], _ = os.ReadFile(filepath.Join(p.filesRoot, filepath.FromSlash(m.spec.File)))
+			files[1], _ = os.ReadFile(p.outputDir("link", m.spec.ID, path.Base(m.spec.File)))
+			images[m.spec.ID] = files
+		}
+		return files
+	}
+	residentNow := func(m *replayModule) bool { return slices.Contains(resident, m) }
+	// leftover reports whether the words at the port's address addr are
+	// what a module no longer in RAM left there, as each disc's file holds
+	// it, byte by byte where the game wrote over part of a word, or the
+	// port's function where the file holds the function's address: the game
+	// reuses part of a module's room and leaves the rest.
+	leftover := func(addr, portWord, traceWord uint32) bool {
+		for _, m := range modules {
+			if addr < m.spec.Load || addr >= uint32(m.spec.end()) || residentNow(m) {
+				continue
+			}
+			files := imageOf(m)
+			offset, traceOffset := addr-m.spec.Load, m.moved.at(addr)-m.spec.Load
+			if int(offset)+4 > len(files[0]) || int(traceOffset)+4 > len(files[1]) {
+				continue
+			}
+			original, edition := binary.LittleEndian.Uint32(files[0][offset:]), binary.LittleEndian.Uint32(files[1][traceOffset:])
+			if edition == traceWord && sameFunction(natives[portWord], m, m.toOriginal(traceWord)) {
+				return true
+			}
+			same := true
+			for lane := uint32(0); lane < 32; lane += 8 {
+				port, trace := portWord>>lane&0xff, traceWord>>lane&0xff
+				if port != trace && (port != original>>lane&0xff || trace != edition>>lane&0xff) {
+					same = false
+				}
+			}
+			if same {
+				return true
+			}
+		}
+		return false
+	}
 	// intoStacks reports whether the port's word points into its stacks
 	// where the trace's points into the PS1's.
 	intoStacks := func(portWord, traceWord uint32) bool {
@@ -712,11 +938,14 @@ func (p project) compareReplay(config *projectConfig, tracePath, portPath, out s
 			delete(differing, addr)
 			return
 		}
-		at := addr
+		at, unset := addr, uint32(0)
 		if m := moduleAt(addr); m != nil {
-			at = m.moved.at(addr)
+			at, unset = m.moved.at(addr), m.initUnset(&portRAM, addr)
 		}
-		portWord, traceWord := word(&portRAM, addr), word(&traceRAM, at)
+		for _, m := range resident {
+			unset |= m.unset[addr]
+		}
+		portWord, traceWord := word(&portRAM, addr)&^unset, word(&traceRAM, at)&^unset
 		if portWord == traceWord {
 			delete(differing, addr)
 			return
@@ -727,6 +956,20 @@ func (p project) compareReplay(config *projectConfig, tracePath, portPath, out s
 				delete(differing, addr)
 				return
 			}
+		}
+		// A function of a module no longer in RAM, which the game still
+		// names (an effect's callbacks): the port's function of its row.
+		if len(natives[portWord]) != 0 {
+			for _, m := range modules {
+				if traceWord >= m.spec.Load && traceWord < m.traceEnd() && sameFunction(natives[portWord], m, m.toOriginal(traceWord)) {
+					delete(differing, addr)
+					return
+				}
+			}
+		}
+		if leftover(addr, portWord, traceWord) {
+			delete(differing, addr)
+			return
 		}
 		if intoStacks(portWord, traceWord) {
 			delete(differing, addr)
@@ -889,6 +1132,10 @@ func (p project) compareReplay(config *projectConfig, tracePath, portPath, out s
 				name = name[:cut]
 			}
 			groups[name]++
+			if _, seen := first[name]; !seen {
+				d := differing[addr]
+				first[name] = fmt.Sprintf("from wait %d (%s): %08x port %08x trace %08x", portWait, strings.TrimSpace(residentKey), addr, d.port, d.trace)
+			}
 		}
 		for name := range groups {
 			worst[name]++
@@ -930,9 +1177,9 @@ func (p project) compareReplay(config *projectConfig, tracePath, portPath, out s
 			}
 			return names[i] < names[j]
 		})
-		fmt.Fprintf(&report, "\nnames that differ, by the waits they differ at:\n")
+		fmt.Fprintf(&report, "\nnames that differ, by the waits they differ at, each from its first:\n")
 		for _, name := range names {
-			fmt.Fprintf(&report, "  %6d %s\n", worst[name], name)
+			fmt.Fprintf(&report, "  %6d %s, %s\n", worst[name], name, first[name])
 		}
 		for i, name := range names {
 			if i == 10 {

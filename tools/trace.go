@@ -424,6 +424,17 @@ type traceMemory struct {
 	scratch [traceScratchSize / 4]uint32
 }
 
+// word reads the word at a RAM or scratchpad address, 0 elsewhere.
+func (m *traceMemory) word(addr uint32) uint32 {
+	if addr >= traceRAMBase && addr < traceRAMBase+traceRAMBytes {
+		return m.ram[(addr-traceRAMBase)/4]
+	}
+	if addr >= traceScratchBase && addr < traceScratchBase+traceScratchSize {
+		return m.scratch[(addr-traceScratchBase)/4]
+	}
+	return 0
+}
+
 // apply writes a record's runs.
 func (m *traceMemory) apply(runs []traceRun) {
 	for _, run := range runs {
