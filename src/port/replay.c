@@ -796,6 +796,10 @@ static void deliver(void) {
     delivering = 0;
 }
 
+void port_replay_spin(void) {
+    deliver();
+}
+
 /* Hooks */
 
 static void hook_set(int i) {

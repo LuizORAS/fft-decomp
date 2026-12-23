@@ -1,8 +1,8 @@
 // port_route.go is make port-route: the port's program over scus-94221.bin
-// takes make smoke's route as far as the port goes, a new game to the save
-// it writes on a memory card image, then Continue from that save to
-// Gariland's deployment, and compares each step's picture with the
-// emulator's of the same checkpoint.
+// takes make smoke's route, a new game to the save it writes on a memory card
+// image, then Continue from that save through Gariland to the world map's
+// formation screen, and compares each step's picture with the emulator's of
+// the same checkpoint.
 package main
 
 import (
@@ -52,12 +52,12 @@ type portRouteSession struct {
 // The two sessions of tools/smoke.lua. The new game taps through the title,
 // the name entry and Orbonne, where each turn of a player's unit chooses Wait
 // and the first effect request plays Cure 4's effect (an effect file's
-// code), then saves. Continue loads that save and reaches Gariland's
-// deployment; the battle's Auto-battle, the world map and the formation
-// screen wait for the comparison with the emulator (phase E), as the port's
-// CD loads faster and its battles part from the emulator's. The title and the
-// first battle's start are the same as the emulator's; the other pictures
-// show the screens the timing moves.
+// code), then saves. Continue loads that save, fills Gariland's deployment,
+// chooses Auto-battle and Save fading life on each turn of a player's unit,
+// then on the world map opens WORLD's menu and chooses Formation. The title
+// and the first battle's start are the same as the emulator's; the other
+// pictures show the screens the timing moves, as the port's CD loads faster
+// and its battles part from the emulator's.
 var portRouteSessions = []portRouteSession{
 	{"new-game", 60000, []string{"--battle-wait", "--battle-effect", "0x004"}, []portRouteStep{
 		{"opening.open_title_update_menu", "start", 90, "01-title.png", true},
@@ -69,10 +69,12 @@ var portRouteSessions = []portRouteSession{
 		{"event-card.card_file_write_buffer", "circle", 0, "", false},
 		{"", "", 630, "07-save-written.png", false},
 	}},
-	{"world-map", 20000, nil, []portRouteStep{
+	{"world-map", 80000, []string{"--battle-deploy", "--battle-auto", "--world-formation"}, []portRouteStep{
 		{"opening.open_title_update_menu", "start", 90, "01-title.png", true},
 		{"world.world_card_run_menu_screen", "down,start", 60, "02-continue-WORLD-card-screen-run-by-OPEN.png", false},
 		{"event-attack.attack_deploy_run_screen", "circle", 90, "03-overlay-menu-ATTACK-OUT-deployment.png", false},
+		{"wldcore.wldcore_entrypoint", "circle", 300, "04-world-map-WLDCORE.png", false},
+		{"world.world_formation_run_screen", "circle", 90, "05-WORLD-menu-formation-screen.png", false},
 	}},
 }
 

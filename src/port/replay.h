@@ -13,4 +13,8 @@
  * parts from it. */
 int port_replay_start(const char* dir);
 
+/* The game spins until an interrupt comes (port_spin): the interrupts the
+ * trace places before the game's next call it records. */
+void port_replay_spin(void);
+
 #endif

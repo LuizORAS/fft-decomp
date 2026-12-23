@@ -2,11 +2,13 @@
  * player's disc into the PS1's RAM (loader.c) and calls the game's main
  * (reset.c) on the game's main thread (threads.c), on PSY-Z's counted clock:
  * each VSync of the game is one frame of the console's time, and no time
- * passes between two. PSY-Z draws in software, into a VRAM of its own, and
- * opens no window.
+ * passes between two, save where the game spins until an interrupt comes
+ * (port_spin). PSY-Z draws in software, into a VRAM of its own, and opens no
+ * window.
  *
  *   fft_port [--stop-at-main | --stop-at FUNCTION] [--frames N] [--tap BUTTONS | --step STEP...]
- *            [--battle-wait] [--battle-effect ID] [--shot FILE] [--shots DIR] [--card1 FILE] [--card2 FILE] [BIN]
+ *            [--battle-wait | --battle-auto] [--battle-deploy] [--world-formation] [--battle-effect ID]
+ *            [--shot FILE] [--shots DIR] [--card1 FILE] [--card2 FILE] [BIN]
  *   fft_port --replay DIR [--battle-effect ID] [--shot FILE] [--card1 FILE] [--card2 FILE] [BIN]
  *
  * BIN is scus-94221.bin in the current directory when not given; the game
@@ -18,8 +20,11 @@
  * calls FUNCTION, a function row's name or MODULE.NAME; with --frames once the
  * game has shown N frames; with --tap it taps BUTTONS on the first pad; with
  * each --step it takes a step of a route, with --battle-wait the pad chooses
- * Wait on each turn of a player's unit and with --battle-effect the battle's
- * first effect request plays ability ID's, as the smoke does; with --shot it
+ * Wait on each turn of a player's unit, with --battle-auto Auto-battle and
+ * Save fading life, with --battle-deploy it fills the deployment's squad and
+ * begins the battle, with --world-formation it opens WORLD's menu on the world
+ * map and chooses Formation, and with --battle-effect the battle's first
+ * effect request plays ability ID's, as the smoke does; with --shot it
  * writes the picture the TV shows where it ends and with --shots each step's
  * in DIR, as PNG (run.h). --card1 and --card2 put the image of a memory card
  * (.mcd, 128 KiB, made formatted when FILE does not exist) in the first and
@@ -40,6 +45,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "fft/port.h"
 #include "loader.h"
 #include "memory.h"
 #include "program.h"
@@ -67,7 +73,8 @@ static int run_game(void) {
 static int usage(const char* program) {
     fprintf(stderr,
         "usage: %s [--stop-at-main | --stop-at FUNCTION] [--frames N] [--tap BUTTONS | --step STEP...]\n"
-        "  [--battle-wait] [--battle-effect ID] [--shot FILE] [--shots DIR] [--card1 FILE] [--card2 FILE] [BIN]\n"
+        "  [--battle-wait | --battle-auto] [--battle-deploy] [--world-formation] [--battle-effect ID]\n"
+        "  [--shot FILE] [--shots DIR] [--card1 FILE] [--card2 FILE] [BIN]\n"
         "       %s --replay DIR [--battle-effect ID] [--shot FILE] [--card1 FILE] [--card2 FILE] [BIN]\n",
         program, program);
     return 2;
@@ -81,7 +88,7 @@ int main(int argc, char** argv) {
     const char* cards[2] = { NULL, NULL };
     const char* bin = "scus-94221.bin";
     const char* replay = NULL;
-    int step_count = 0, battle_wait = 0, i;
+    int step_count = 0, battle_wait = 0, battle_auto = 0, battle_deploy = 0, world_formation = 0, i;
     unsigned long frames = 0;
     int arg, have_bin = 0;
     for (arg = 1; arg < argc; arg++) {
@@ -102,6 +109,12 @@ int main(int argc, char** argv) {
             steps[step_count++] = argv[++arg];
         } else if (strcmp(argv[arg], "--battle-wait") == 0) {
             battle_wait = 1;
+        } else if (strcmp(argv[arg], "--battle-auto") == 0) {
+            battle_auto = 1;
+        } else if (strcmp(argv[arg], "--battle-deploy") == 0) {
+            battle_deploy = 1;
+        } else if (strcmp(argv[arg], "--world-formation") == 0) {
+            world_formation = 1;
         } else if (strcmp(argv[arg], "--battle-effect") == 0 && arg + 1 < argc) {
             battle_effect = argv[++arg];
         } else if (strcmp(argv[arg], "--replay") == 0 && arg + 1 < argc) {
@@ -120,7 +133,9 @@ int main(int argc, char** argv) {
             return usage(argv[0]);
         }
     }
-    if (replay && (stop_at || stop_at_main || taps || step_count || battle_wait || frames)) {
+    if (replay
+        && (stop_at || stop_at_main || taps || step_count || battle_wait || battle_auto || battle_deploy
+            || world_formation || frames)) {
         return usage(argv[0]);
     }
     if (!port_memory_init()) {
@@ -139,8 +154,14 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
-    if (battle_wait) {
-        port_run_set_battle_wait();
+    if ((battle_wait && port_run_set_battle_wait() != 0) || (battle_auto && port_run_set_battle_auto() != 0)) {
+        return 2;
+    }
+    if (battle_deploy) {
+        port_run_set_battle_deploy();
+    }
+    if (world_formation) {
+        port_run_set_world_formation();
     }
     for (i = 0; i < 2; i++) {
         if (cards[i] && Psyz_CardSetImage(i, cards[i]) != 0) {
@@ -165,6 +186,16 @@ int main(int argc, char** argv) {
     port_thread_run_main(run_game);
     fprintf(stderr, "port: the game's main returned, which on the PS1 reaches a break\n");
     return 1;
+}
+
+/* On the replay clock the trace's next interrupts come, on the counted clock
+ * the console's time runs to the next. */
+void port_spin(void) {
+    if (Psyz_ClockIsReplay()) {
+        port_replay_spin();
+    } else {
+        Psyz_ClockSpin();
+    }
 }
 
 void port_trap(const char* call) {

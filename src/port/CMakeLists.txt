@@ -44,6 +44,7 @@ function(fft_port_game target)
     target_compile_options(${target} PRIVATE
         -undef -nostdinc -funsigned-char -fwrapv -fno-strict-aliasing -fcommon
         -fno-delete-null-pointer-checks -fno-isolate-erroneous-paths-dereference -fno-optimize-sibling-calls
+        -fno-aggressive-loop-optimizations
         -Werror=implicit-function-declaration)
     if(WIN32)
         target_compile_options(${target} PRIVATE -mno-ms-bitfields)

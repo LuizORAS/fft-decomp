@@ -1,4 +1,7 @@
 #include "fft/wldcore.h"
+#ifdef PORT
+#    include "fft/port.h"
+#endif
 
 /* Stream the world map's texture (WLDTEX.TM2, 0x86 sectors) into VRAM and wait for it:
  * wldcore_file_poll_vram_image_stream loads each sector's rectangles as it arrives. A restart skips
@@ -15,6 +18,10 @@ void wldcore_map_load_texture(void) {
         wldcore_file_request_read(&g_main_file_cd_state, DISC_SECTOR_WORLD_WLDTEX_TM2, 0x86, g_wldcore_scratch_buffer);
         while (g_main_file_cd_state.state != MAIN_FILE_LOAD_STATE_IDLE) {
             wldcore_file_poll_vram_image_stream(&g_main_file_cd_state);
+/* The port runs the console's time to its next interrupt (QUIRKS.md). */
+#ifdef PORT
+            port_spin();
+#endif
         }
     }
 }

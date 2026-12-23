@@ -131,7 +131,7 @@ make trial TWINS=t0001     # compile each twin's source at the others' entries (
 make unit-check [MODULE=x] # compile each original translation unit whole from its members' sources
 make smoke                 # boot the original and the shifted test disc in PCSX-Redux (PCSX_REDUX=path) from tools/smoke.lua: a new game through Orbonne (ATTACK.OUT, an effect file's code) to the save screen, then Continue through Gariland to the world map's formation screen, each checkpoint checking the code in RAM; logs and screenshots in build/smoke, about 50 minutes (after make build and make build SHIFT=16); EDITION=dc boots the Developer's Cut disc alone, in build/dc/smoke, about 25 minutes (after make build EDITION=dc)
 make trace [SESSION=s]     # record one of make smoke's sessions in PCSX-Redux from tools/trace.lua, for the native port's comparison with the emulator, which ran each session byte for byte the same way every time it was measured: SESSION=orbonne (default; a new game to the first battle's main loop, about a minute) or new-game (to the save, about 18 minutes), on the original disc (after make build) or with EDITION=dc on the Developer's Cut's (after make build EDITION=dc); the RAM's and the scratchpad's words that changed at each of the game's waits for the vertical blank (VSync(0) or VSync(n > 1)), each interrupt (vertical blank, sound tick, SPU, CD sector, the movie's MDEC) in the order it landed among the game's calls the port also makes (rand, PadRead, the sound driver's entries and the CD's commands, each with its return, the stream's StUnSetRing, the CD's polls, VSync(1)) and what the pad, the polls and VSync(1) returned; the report checks both files, compresses them and writes trace.txt (the format's version, disc, emulator, counts, each file's sha256), and fails when a trace of the same version, disc and emulator differs from the previous one; in build/trace or build/dc/trace, never committed (the RAM holds the game)
-make port-route            # after make build EDITION=port: the linux32 program over scus-94221.bin takes make smoke's route as far as the port goes, a new game through Orbonne (Wait on each turn, Cure 4's effect file) to the save on a memory card image, then Continue from it to Gariland's deployment; the title's and the first battle's pictures must equal make smoke EDITION=dc's, the others print how many pixels differ (the port's CD loads faster, so its battles part from the emulator's); about 5 minutes, outside CI; output, pictures and card in build/port/linux32/route
+make port-route            # after make build EDITION=port: the linux32 program over scus-94221.bin takes make smoke's route, a new game through Orbonne (Wait on each turn, Cure 4's effect file) to the save on a memory card image, then Continue from it through Gariland (its deployment filled, Auto-battle on each turn) to the world map's formation screen; the title's and the first battle's pictures must equal make smoke EDITION=dc's, the others print how many pixels differ (the port's CD loads faster, so its battles part from the emulator's); about 11 minutes, outside CI; output, pictures and card in build/port/linux32/route
 make port-replay [SESSION=s] # after make trace EDITION=dc [SESSION=s] and make build EDITION=port: the linux32 program over scus-94221.bin follows the trace (--replay) on PSY-Z's replay clock, doing what the session's script did beside it (new-game: Cure 4's effect at the first effect request, a new card in slot 1): each interrupt comes where the trace placed it among the game's calls (one inside a driver entry or a CD command right after it), each call the trace has must come from the same function, with the same arguments where the trace records them, and the pad, the CD's polls and commands and VSync give what they gave the emulator; it fails where the game parts from the trace, then compares the RAM at each wait with the trace's through the two discs' links and lists the words that differ, leaving out what the port keeps otherwise (code and function words, the kernel's area, the stacks and threads' registers, what a routine in assembly keeps, a read in progress and its bytes past the module's file, free heap cells, the movie decoders' output, a copy of what a local the game leaves unset held, what a module no longer in RAM left in its room) and naming each word from the first wait it differs at; outside CI; output, ram.bin, reads.txt and compare.txt in build/port/linux32/replay/SESSION
 make scenario NAME=x       # run tools/scenarios/x.lua in PCSX-Redux on the original and the Developer's Cut disc (after make build EDITION=dc): from a memory card save in SAVES (default ~/fft-saves, never committed) to a situation, then compare the values it reads with what each disc expects; a passing run caches the situation as that disc's savestate in build/scenarios (CACHE=0 runs the setup again); PCSX-Redux 30177 (2026-11-02) loads these savestates, the build of 2026-10-03 crashes on them
 make reloc-check [MODULE=x] # fail on a data word that looks like a RAM address or a disc sector and is neither relocation, disc or ram word nor value, and on a RAM address split over two instructions outside code; link each module twice shifted to check every changed word, and list the findings in build/reloc-check (needs the BIN)
@@ -527,7 +527,11 @@ with both discs byte-identical. The PS1 commands refuse the port edition;
   through its pointer (`-fno-delete-null-pointer-checks`, a pass GCC 2.6.3
   lacked), each call returning to its caller (`-fno-optimize-sibling-calls`,
   as GCC 2.6.3 made no sibling calls, so a return address names the caller
-  the replay checks), and on Windows GCC's bit-field layout
+  the replay checks), each loop running every pass its source asks for,
+  past the end of an array a type declares (`-fno-aggressive-loop-optimizations`,
+  a pass GCC 2.6.3 lacked: a record of the game's that ends in a `[1]` array
+  holds more),
+  and on Windows GCC's bit-field layout
   (`-mno-ms-bitfields`), which the size asserts check.
   The Psy-Q libraries' interface comes from PSY-Z, which gives the
   hardware, the BIOS and the system; of their sources the port compiles only
@@ -633,7 +637,11 @@ with both discs byte-identical. The PS1 commands refuse the port edition;
 - The program counts the console's time in frames (PSY-Z's
   `Psyz_ClockSetCounted`): each vertical blank the game's `VSync` waits for
   is one frame of the video mode, and the root counters, the CD drive's
-  sectors and the SPU's samples come due then, on the game's thread. Nothing
+  sectors and the SPU's samples come due then, on the game's thread. Where
+  the game spins until an interrupt comes without calling `VSync`
+  (`QUIRKS.md`), `port_spin` runs the console's time to the next one
+  (`Psyz_ClockSpin`, which our fork adds), the vertical blank's as `VSync`
+  gives it, and on the replay clock delivers the trace's. Nothing
   waits for the host's clock and no sound device opens, so a run shows the
   same frames on every machine, as fast as the machine runs it. PSY-Z's
   drive reads each sector through the loader at the drive's pace (75 a
@@ -665,7 +673,11 @@ with both discs byte-identical. The PS1 commands refuse the port edition;
   step's end is status 4; `--shots DIR` writes each step's picture there,
   `--battle-wait` walks each turn menu of a player's unit to Wait and
   `--battle-effect ID` makes the first effect request play ability ID's, as
-  the smoke's Orbonne session does. The steps reach the game's functions
+  the smoke's Orbonne session does, and `--battle-deploy` fills the
+  deployment's squad and begins the battle, `--battle-auto` chooses
+  Auto-battle and Save fading life on each turn and `--world-formation`
+  opens WORLD's menu on the world map and chooses Formation, as its Continue
+  session does. The steps reach the game's functions
   through hooks over their first bytes, written for 32-bit x86.
 - `--card1 FILE` and `--card2 FILE` put a memory card image in a port, the
   whole 128 KiB card as emulators keep it (`.mcd`), formatted when FILE does

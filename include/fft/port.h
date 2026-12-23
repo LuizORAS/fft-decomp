@@ -21,4 +21,10 @@ void* port_thread_new(void (*code)(void));
 /* Goes on with thread; returns when another goes on with this one. */
 void port_thread_switch(void* thread);
 
+/* time */
+
+/* The console's time while the game spins until an interrupt changes what it
+ * waits on: it runs to the next interrupt (src/port/main.c). */
+void port_spin(void);
+
 #endif

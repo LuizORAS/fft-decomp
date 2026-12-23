@@ -46,8 +46,23 @@ int port_run_add_step(const char* step);
 void port_run_set_shots(const char* dir);
 
 /* On each turn of a player's unit the pad walks the turn menu to Wait and
- * chooses it, as the smoke's Orbonne session does. */
-void port_run_set_battle_wait(void);
+ * chooses it, as the smoke's Orbonne session does. Returns 0, or -1 with the
+ * reason printed when --battle-auto chose the turns already. */
+int port_run_set_battle_wait(void);
+
+/* On each turn of a player's unit the pad chooses Auto-battle, then Save
+ * fading life, as the smoke's Gariland battle does. Returns 0, or -1 with
+ * the reason printed when --battle-wait chose the turns already. */
+int port_run_set_battle_auto(void);
+
+/* On ATTACK.OUT's deployment screen the pad fills the squad, then begins the
+ * battle, as the smoke's Gariland battle does. */
+void port_run_set_battle_deploy(void);
+
+/* Once the world map's cursor has been free for a second, the pad opens
+ * WORLD's menu and chooses Formation, as the smoke's world map session does;
+ * until then the step's taps close the map's messages. */
+void port_run_set_world_formation(void);
 
 /* The battle's first effect request plays the effect of `ability`, an id as
  * strtoul reads it (the smoke plays Cure 4's, 0x004, to run an effect file's

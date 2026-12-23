@@ -1624,6 +1624,15 @@ through headers.
   refused reads and stalls in `error_count`, which nothing reads, so a disc error
   restarts the read indefinitely. `main_file_poll_load` also counts `wait_frames`,
   which nothing reads; its stall timeout uses `g_main_system_frame_timer`.
+- `wldcore_map_load_texture` waits for the world map's texture in a loop that
+  calls `wldcore_file_poll_vram_image_stream` and never `VSync`: the read waits
+  for four vertical blanks after its mode command (`g_main_system_frame_timer`,
+  which the blank's callback counts) and for the drive's sectors (`CdReady`), so
+  the loop counts on the console's interrupts coming while it spins. The other
+  callers of that poller and of `main_file_poll_load` run once a frame. Fixed
+  under `PORT`: each pass calls `port_spin`, which runs the console's time to
+  its next interrupt (PSY-Z's `Psyz_ClockSpin`; on the replay clock, the
+  trace's).
 - The game builds GPU primitives, and some ordering tables, in its stack frames
   and links them by the PS1's tags, whose 24 bits address the next packet:
   `main_boot_fade_in_squaresoft_logo` keeps both its ordering tables and its fading
