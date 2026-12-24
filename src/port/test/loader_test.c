@@ -706,6 +706,21 @@ static void test_original(const char* bin) {
     }
 }
 
+/* The words of Sony's BIOS at the RAM's start, and 0 around them. */
+static void test_bios_words(void) {
+    static const uint32_t start[4] = { 0x00000003, 0x275A0C80, 0x03400008, 0 };
+    const uint32_t* ram = (const uint32_t*)(uintptr_t)RAM_START;
+    int i;
+
+    port_loader_set_bios_words();
+    for (i = 0; i < 0x200 / 4; i++) {
+        uint32_t want = i < 4 ? start[i] : i == 0x60 / 4 ? 2 : i == 0x68 / 4 ? 0xFF : 0;
+        if (ram[i] != want) {
+            fail("the RAM's word at 0x%03x is 0x%08x, not 0x%08x", i * 4, ram[i], want);
+        }
+    }
+}
+
 /* A file that is no raw image, and one that is missing. */
 static void test_refusals(const char* dir) {
     char path[1024];
@@ -742,6 +757,7 @@ int main(int argc, char** argv) {
     if (argc == 3) {
         test_original(argv[2]);
     }
+    test_bios_words();
     if (failures != 0) {
         fprintf(stderr, "loader test: %d failures\n", failures);
         return 1;

@@ -3,6 +3,9 @@
 #include "fft/battle_map.h"
 #include "fft/battle_move.h"
 #include "psx/libgte.h"
+#ifdef PORT
+#    include "fft/port.h"
+#endif
 
 /* Projects every display unit into camera space.
  *
@@ -39,6 +42,10 @@ void battle_gfx_update_all_unit_rotation_and_vectors(void) {
 
         tile = battle_map_get_tile_data_pointer(
             unit->world_coords.vx / BATTLE_MAP_TILE_SIZE, unit->world_coords.vz / BATTLE_MAP_TILE_SIZE, unit->map_z);
+#ifdef PORT
+        /* An off-map point has no tile: the RAM's start stands for it, as on the PS1 (QUIRKS.md). */
+        tile = port_ram_if_null(tile);
+#endif
         if (unit->step_phase != BATTLE_MOVE_STEP_PHASE_NONE) {
             if ((tile->surface.depth_bias) != 0) {
                 battle_camera_get_step_sort_point_biased(&screen, &adjusted);

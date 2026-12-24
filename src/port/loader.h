@@ -34,6 +34,8 @@ typedef struct port_loader_summary {
 uint32_t port_loader_native(int row);
 
 int port_loader_start(const char* bin, FILE* report);
+/* Writes the words Sony's BIOS leaves at the RAM's start, which the game reads through null pointers. */
+void port_loader_set_bios_words(void);
 const port_loader_summary_t* port_loader_summary(void);
 int port_loader_sector(uint32_t lba, uint8_t raw[PORT_DISC_RAW_BYTES]);
 int port_loader_read(uint32_t lba, uint32_t count, void* dest);

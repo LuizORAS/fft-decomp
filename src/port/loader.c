@@ -505,6 +505,27 @@ static int load_main(void) {
     return 0;
 }
 
+/* What Sony's BIOS leaves in the words the game reads through null pointers
+ * (psx-spx, "BIOS RAM Map" and "Garbage Area at Address 00000000h"; an older BIOS
+ * has 0x275A0C50 at 4). The rest of the kernel's area, its vectors, tables
+ * and code, stays 0 in the port. */
+void port_loader_set_bios_words(void) {
+    static const struct {
+        uint32_t addr, word;
+    } words[] = {
+        { RAM_START, 0x00000003u },
+        { RAM_START + 0x04, 0x275A0C80u },
+        { RAM_START + 0x08, 0x03400008u },
+        { RAM_START + 0x60, 2 },    /* the RAM's size in MiB */
+        { RAM_START + 0x68, 0xFF }, /* unknown */
+    };
+    int i;
+
+    for (i = 0; i < (int)(sizeof(words) / sizeof(words[0])); i++) {
+        *ram_word(words[i].addr) = words[i].word;
+    }
+}
+
 /* Opens the player's disc at bin, says on report what differs from the
  * original (nothing when report is NULL), plans the port's changes and
  * loads MAIN; says on stderr why it cannot. */

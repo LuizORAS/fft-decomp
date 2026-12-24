@@ -19,8 +19,14 @@
 /* Moves the bouncing help cursor over the require-help navigation table and
  * opens the confirmed entry's help text in a text thread until canceled. */
 void world_menu_run_require_help(void) {
+#ifdef PORT
+    /* One array, as the PS1's stack lays the two out (QUIRKS.md). */
+    POLY_FT4 cursor[4];
+    POLY_FT4* shadow = &cursor[2];
+#else
     POLY_FT4 cursor[2];
     POLY_FT4 shadow[2];
+#endif
     thread_t* self;
     help_navigation_record_t* navigation;
     help_navigation_record_t* entry;

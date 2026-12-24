@@ -18,8 +18,14 @@
  */
 void equip_menu_load_images_and_reset_lists(void) {
     RECT rect;
+#ifdef PORT
+    /* One array, as the PS1's stack lays the two out (QUIRKS.md). */
+    u16 buf1[16];
+    u16* buf2 = &buf1[4];
+#else
     u16 buf1[4];
     u16 buf2[12];
+#endif
 
     rect.x = 0x100;
     rect.y = 0;

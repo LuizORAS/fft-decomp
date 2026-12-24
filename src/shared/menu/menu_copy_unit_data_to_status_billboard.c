@@ -3,6 +3,9 @@
 #include "fft/battle_unit.h"
 #include "fft/thread.h"
 #include "psx/types.h"
+#ifdef PORT
+#    include "fft/port.h"
+#endif
 
 /* Fills a status billboard (level, team kind, AT position, HP/MP/CT and the
  * live-unit count) from a battle unit.
@@ -55,6 +58,10 @@ void menu_copy_unit_data_to_status_billboard(battle_stats_t* unit, battle_menu_u
         if (battle_unit_has_runtime_id(i) != 0) {
             unit_id = battle_unit_get_battle_id_by_runtime_id(i);
             unit = battle_unit_get_stats_from_battle_id(unit_id);
+#ifdef PORT
+            /* A runtime record with no battle unit reads the RAM's start, as on the PS1 (QUIRKS.md). */
+            unit = port_ram_if_null(unit);
+#endif
             unit = battle_unit_find_stats_by_entd_unit_id(unit->unit_id, &resolved_id);
             if (resolved_id >= 0 && unit_id == resolved_id && unit->unit_id != 0) {
                 count++;

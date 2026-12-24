@@ -2,6 +2,9 @@
 #include "fft/script.h"
 #include "fft/unit.h"
 #include "psx/types.h"
+#ifdef PORT
+#    include "fft/port.h"
+#endif
 
 /* Resolve a script unit id to the runtime id of that unit's sprite on the map, or to EVENT_RUNTIME_ID_NONE
  * (after script_report_missing_unit_stub) when there is none; BATTLE and WORLD compile this text:
@@ -67,6 +70,10 @@ s32 script_resolve_runtime_id(s32 unit_id) {
                 if (battle_id >= 0)
                     break;
             }
+#ifdef PORT
+            /* With neither on the field it reads the RAM's start, as on the PS1 (QUIRKS.md). */
+            unit = port_ram_if_null(unit);
+#endif
             if (battle_id == 3
                 || (unit->status_sets.current[BATTLE_STATUS_BYTE_INDEX(BATTLE_STATUS_ID_JUMP)]
                     & BATTLE_STATUS_BYTE_MASK(BATTLE_STATUS_ID_JUMP))) {

@@ -145,6 +145,10 @@ int main(int argc, char** argv) {
     if (port_loader_start(bin, stderr) != 0) {
         return 2;
     }
+    /* The trace comes from the emulator's OpenBIOS, which leaves 0 there. */
+    if (!replay) {
+        port_loader_set_bios_words();
+    }
     if ((stop_at && port_run_stop_at(stop_at) != 0) || (taps && port_run_tap(taps) != 0)
         || (battle_effect && port_run_set_battle_effect(battle_effect) != 0)) {
         return 2;

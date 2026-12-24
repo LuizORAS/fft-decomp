@@ -10,6 +10,12 @@
  * program's main. Never returns. */
 void port_restart_game_loop(void);
 
+/* memory */
+
+/* pointer, or the start of the PS1's RAM when it is null. Where the game reads through a null pointer
+ * (QUIRKS.md), the PS1 gives it the BIOS's words there (port_loader_set_bios_words). */
+void* port_ram_if_null(const void* pointer);
+
 /* threads */
 
 /* The threads of the host that run the game's, each on a stack of its own (src/port/threads.c). */

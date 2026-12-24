@@ -582,7 +582,9 @@ with both discs byte-identical. The PS1 commands refuse the port edition;
   access to a RAM mirror (a null pointer's field, in the kernel area) faults,
   save where `memory.c` says the system holds the address, and in the game's
   code it is done again on the RAM and reported once per place; a known one
-  gets its fix in C under `PORT` (`QUIRKS.md`). The stacks of the game's
+  gets its fix in C under `PORT` (`QUIRKS.md`): it reads the RAM's start
+  through `port_ram_if_null`, where the loader writes the words Sony's BIOS
+  leaves there (not with `--replay`). The stacks of the game's
   code lie in the 8 MiB after the mirrors (`0x80800000`), in the 16 MiB a
   list's 24-bit address reaches: the game builds primitives and ordering
   tables on them. An access past a stack's end stops the program with

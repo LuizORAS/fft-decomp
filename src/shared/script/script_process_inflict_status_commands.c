@@ -5,6 +5,9 @@
 #include "fft/thread.h"
 #include "fft/unit.h"
 #include "psx/types.h"
+#ifdef PORT
+#    include "fft/port.h"
+#endif
 
 /* At the start of an event once the battle has begun (EVENT_SCRIPT_VAR_BATTLE_NOT_STARTED clear), run
  * each Inflict Status command (EVENT_OPCODE_INFLICT_STATUS) in the event block whose unit has Float or
@@ -29,6 +32,10 @@ void script_process_inflict_status_commands(void) {
                 battle_id = battle_unit_get_battle_id_by_runtime_id(runtime_id);
                 if (battle_id != 0x7d0) {
                     unit = battle_unit_get_stats_from_battle_id(battle_id);
+#ifdef PORT
+                    /* A runtime record with no battle unit reads the RAM's start, as on the PS1 (QUIRKS.md). */
+                    unit = port_ram_if_null(unit);
+#endif
                     if ((unit->status_sets.current[BATTLE_STATUS_BYTE_INDEX(BATTLE_STATUS_ID_FLOAT)]
                             & BATTLE_STATUS_BYTE_MASK(BATTLE_STATUS_ID_FLOAT))
                         || (unit->status_sets.current[BATTLE_STATUS_BYTE_INDEX(BATTLE_STATUS_ID_JUMP)]

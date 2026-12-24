@@ -5,11 +5,12 @@
  * On the PS1 the RAM also answers at its mirrors: below 0x00800000, from
  * 0x80200000 to 0x80800000 and from 0xA0000000 to 0xA0800000. The game reads
  * its kernel area, the RAM's first 64 KiB, through null pointers (QUIRKS.md).
- * Here a mirror faults, and a fault in the game's code is done again on the
- * RAM, each place reported once. The instruction runs again from a
- * trampoline, with its memory operand made the RAM's absolute address, so its
- * result and flags are the CPU's own; a string instruction is done here, one
- * element at a time.
+ * The places known to do it have their fix under PORT (port_ram_if_null for a
+ * value they take); for any other, a mirror faults here, and a fault in the
+ * game's code is done again on the RAM, each place reported once. The
+ * instruction runs again from a trampoline, with its memory operand made the
+ * RAM's absolute address, so its result and flags are the CPU's own; a string
+ * instruction is done here, one element at a time.
  *
  * Below 64 KiB neither system lets a program map memory (Linux with its usual
  * vm.mmap_min_addr), so there every access faults. The
@@ -25,6 +26,7 @@
 #    define _GNU_SOURCE
 #endif
 #include "memory.h"
+#include "fft/port.h"
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -557,6 +559,10 @@ int port_memory_init(void) {
     }
 #endif
     return 1;
+}
+
+void* port_ram_if_null(const void* pointer) {
+    return pointer != NULL ? (void*)pointer : (void*)(uintptr_t)RAM_ADDR;
 }
 
 int port_memory_reported(uint32_t* places, int max) {

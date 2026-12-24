@@ -12,7 +12,7 @@ An entry an edition changes keeps describing the retail code and ends with
 - `sprintf`: unchecked precision and zero padding can overrun its 512-byte temporary segment buffer.
 - `src/lib/psyq/libgpu/FntPrint.c`: unsupported conversions leave the field length undefined; the count limit is checked after writing, and oversized hexadecimal widths can overrun the 512-byte temporary buffer.
 - `DecDCTvlc`: the pause path saves its Y predictor at `0x80073f34`, overwriting the first four bytes of the overlapping birthday month-length table. Nothing calls `DecDCTvlcSize`, so the output limit keeps its initial 0xffffff 16-bit values and no frame pauses.
-- EFFECT native renderers: `battle_effect_step_emitter_timeline` sets phase 3 when a callback's keyframe window has two frames left, even if init never ran; the destroy path then reads its latch through the null work slot (kernel RAM).
+- EFFECT native renderers: `battle_effect_step_emitter_timeline` sets phase 3 when a callback's keyframe window has two frames left, even if init never ran; the destroy path then reads its latch through the null work slot, `0x200` to `0x3788` bytes into kernel RAM. A nonzero word there ends the phase at once; a zero one is set to 1, over the kernel, and the phase ends on the next call, the window's last. OpenBIOS holds zero there for `effect_update_single_ring_mesh`, `effect_update_dome_mesh` and `effect_update_wave_mesh` and a nonzero word for the other twelve: `effect_update_anchored_polar_mesh`, `effect_update_particle_ribbon_long`, `effect_update_particle_ribbon_short`, `effect_update_particle_trails`, `effect_update_polar_mesh`, `effect_update_ring_mesh`, `effect_update_ring_stack_mesh`, `effect_update_tentacle_mesh`, `effect_update_textured_quad_grid_2x2`, `effect_update_textured_quad_grid_4x4`, `effect_update_textured_quad_grid_8x8` and `effect_update_tube_mesh`; Sony's kernel was not read. Fixed under `PORT`: with no work block the phase ends at once.
 - `src/battle/camera_store_state_to_script_variables.c`: all three zoom
   components are stored to 32-bit script variable `0x20`, so the first two are lost.
 - `script_focus_speed` accumulates into an uninitialized `$s6`: the event
@@ -44,14 +44,20 @@ An entry an edition changes keeps describing the retail code and ends with
   from `g_main_sound_novel_section_bits`, which holds 1280 (40 words), so it also counts the
   Move-Find item flags and most of the poached item quantities stored after it.
 - `src/battle/battle_map_calculate_slope_height.c`,
-  `src/battle/battle_gfx_calculate_world_height_from_coords.c`: an off-map point
-  (a unit staged outside the map, its world coordinates read unsigned) gets no
-  tile, and the null tile is read from RAM address 0. The unit shadow, palette
-  modulation and per-frame rotation code (`battle_gfx_draw_unit_shadow`,
+  `src/battle/battle_gfx_calculate_world_height_from_coords.c`: an off-map
+  point (a unit staged outside the map, its world coordinates read unsigned)
+  gets no tile, and the null tile is read from RAM address 0. The unit shadow,
+  palette modulation and per-frame rotation code
+  (`battle_gfx_draw_unit_shadow`,
   `battle_gfx_calculate_sprite_shadow_from_tile_slope`,
   `battle_gfx_apply_unit_palette_modulation`,
-  `battle_gfx_update_all_unit_rotation_and_vectors`) do the same for units
-  that chapter-end cutscenes walk off the map.
+  `battle_gfx_update_all_unit_rotation_and_vectors`) do the same for units that
+  chapter-end cutscenes walk off the map. `battle_unit_update_display` and
+  `battle_unit_init` (`src/battle/battle_unit_init.c`) take the shading of the
+  unit's tile in the same way, and there the BIOS's words change it: 0 (none)
+  with OpenBIOS's zeros, 2 with Sony's (read in the code). Fixed under `PORT`:
+  the RAM's start stands for the tile, with Sony's words ("Null pointers",
+  under "Other surprises").
 - `src/battle/battle_move_animate_fall_to_target_tile.c`: the event-state
   (`0x34`) path writes the tile-center depth into `real.vy` (not `real.vz`).
   The first frame adds the fall speed to it, which puts the unit below the
@@ -211,11 +217,17 @@ An entry an edition changes keeps describing the retail code and ends with
 - `src/battle/battle_menu_display_projected_action_effect.c`: a skipped
   preview leaves `g_battle_menu_preview_target_action` null, and its
   `attack_accuracy` is read (from kernel RAM) before the null test.
+  Fixed under `PORT`: it reads the RAM's start.
 - `src/world/world_formation_rebuild_unit_list.c`: the Soldier Office (shop
   0x65) lists only monsters, yet `world_formation_init_menu_state` stages unit
   0 even when that list is empty; with no earlier list since WORLD loaded, the
-  pointer is 0, so the "restore HP/MP" stores copy kernel RAM 0x10/0x16 to
-  0x0c/0x12.
+  pointer is 0, so the "restore HP/MP" stores of
+  `world_formation_stage_selected_unit` copy kernel RAM 0x10/0x16 to 0x0c/0x12.
+  The unit's status starts its record, and the BIOS's `bcopy` copies nothing
+  from address 0 (psx-spx), so the panel keeps the status it had; its identity
+  and details come from kernel RAM 0x22-0x6f, where the BIOS keeps only 2 at
+  0x60 and 0xff at 0x68 (read in the code). Fixed under `PORT`: the RAM's start
+  stands for the unit, and the status is still not copied.
 - `src/world/world_formation_get_unit_palette_index.c`: `job` is assigned only for sprite sets
   0x80 and up. Of the story identities below 0x80, 28 (Delita in chapters 2-4, Zalbag, Dycedarg,
   Larg, Goltana, Elmdor and other enemies) map to a portrait of 0x78 or more, which indexes past the
@@ -230,7 +242,10 @@ An entry an edition changes keeps describing the retail code and ends with
 - `battle_menu_run_scrolling_ability_list_thread` and its WORLD twin
   `world_menu_run_scrolling_ability_list_thread`: `SetSemiTrans(&frame, 1)` passes the
   address of the `frame` pointer, so the semi-transparency bit lands in a stack
-  byte past the pointer and the sprite is unchanged.
+  byte past the pointer, the padding after `toggle`, and the sprite is
+  unchanged. A compiler that lays the locals out otherwise puts another
+  one there (the high byte of `ring` with the port's). Fixed under `PORT`: the
+  call is left out.
 - Unchecked divisions whose divisor can be zero; the R3000 `div` does not trap
   and leaves quotient -1 (1 for a negative dividend) and the dividend as the
   remainder: `100 / ct` in `menu_ability_get_ct_display_value` and
@@ -297,6 +312,7 @@ An entry an edition changes keeps describing the retail code and ends with
   the shadow quads by indexing past the end of the local `cursor[2]`
   (`quad[2]`, `quads[buffer + 2]`), relying on `shadow[2]` following it on
   the stack; one four-entry array does not reproduce the two stack addresses.
+  Fixed under `PORT`: one four-entry array holds both.
   `entry`, `x` and `y` are assigned only on frames where text
   thread 0x10 is idle and are unset if it is already running on the first
   frame.
@@ -612,7 +628,8 @@ An entry an edition changes keeps describing the retail code and ends with
   the first request, the kept buffer never receives the file, and once that
   read ends the handler uploads its stale bytes as the unit's SP2 frames. The
   allocation is not checked: a `main_heap_alloc` that finds no room returns 0,
-  and the read would then target address 0. Fixed under `FIX_BUGS`: it keeps
+  and with no destination `main_file_poll_load` only seeks and goes idle, so
+  nothing is read and the state allocates again. Fixed under `FIX_BUGS`: it keeps
   the buffer while the read runs and frees it only when the loader refuses the
   request, asking again the next frame; the allocation stays unchecked.
 - `battle_effect_set_secondary` (fall dust, splash, level up, trap,
@@ -904,12 +921,14 @@ An entry an edition changes keeps describing the retail code and ends with
   `battle_unit_update_staged_status_data` sets it, and `script_execute_event`
   clears before it stages. The first event after BATTLE loads (the port meets one
   at Orbonne's start) writes zeros over kernel RAM `0x39c`-`0x3c5`. WORLD's copy
-  does the same in `world_script_execute_event`, its pointer also 0 in
-  `WORLD.BIN` (read in the code; the port's route runs no WORLD event).
+  would do the same in `world_script_execute_event`, its pointer also 0 in
+  `WORLD.BIN`, but that interpreter never runs. Fixed under `PORT`: the source
+  both compile, `unit_clear_status_staging_data`, returns while the pointer is null.
 - `battle_unit_init` ends by reading the unit's `stats->equipment` (right-hand
   weapon) and `stats->battle_id`, also for a unit with no battle record: the port
   meets `stats` NULL in the events after Orbonne's battle, and both reads come
-  from kernel RAM (`0x1d`, `0x18a`).
+  from kernel RAM (`0x1d`, `0x18a`). Fixed under `PORT`: they read the RAM's
+  start, which holds 0 at both places in the port, as in OpenBIOS.
 
 ## Calls that disagree with the callee
 
@@ -938,7 +957,7 @@ written that way.
   leftover `$v0` (the cleared modulator flags) to the channel output.
 - `main_sound_update_tunes` passes `current_music` to `suzuki_smd_is_music_playing`
   even when no scenario music is loaded; the null record reads the status
-  16-bit value at address `0x10`.
+  16-bit value at address `0x10`. Fixed under `PORT`: it passes the RAM's start.
 - `src/shared/menu/menu_animate_window_quad_crop.c` passes an uninitialized
   source (a stale `$s5`) to `menu_zoom_cursor_frame`, which never reads it.
 - `battle_map_step_setup_sequence` and
@@ -948,11 +967,13 @@ written that way.
 - `battle_unit_get_world_coords_by_runtime_id` returns NULL for a missing
   unit, but its callers test for -1 and read through it. A teleport-out with
   removal (Wiegraf at the Fovoham windmill) fades the unit out while the
-  teleport particles still read its world coordinates, from kernel RAM at address 0.
+  teleport particles still read its world coordinates, from kernel RAM at
+  address 0: (3, 0, 0xc80) with Sony's BIOS, (0, 0, 0) with OpenBIOS (read in
+  the code). Fixed under `PORT`: it returns the RAM's start, with Sony's words.
 - `battle_map_get_tile_data_ptr_from_battle_id` and `battle_map_get_unit_tile_by_runtime_id` read the
   unit's map position without checking the lookup, so a unit with no runtime
   record (an arc-trajectory target in a Chapter 2 battle) is read from kernel
-  RAM at address 0.
+  RAM at address 0. Fixed under `PORT`: they read the RAM's start.
 - `battle_menu_build_unit_portrait_poly` reads the speaker's battle record
   through `battle_unit_get_stats_from_battle_id`, which returns NULL for a
   speaker who is not on the field; the portrait test then reads kernel RAM.
@@ -962,6 +983,7 @@ written that way.
   2000, which `battle_unit_get_battle_id_by_runtime_id` never returns (it gives the
   `u8` battle id or -1); for a runtime unit with no battle stats the lookup gives
   NULL, and the Float and Jump tests read kernel RAM.
+  Fixed under `PORT`: each reads the RAM's start.
 - `world_item_sort_id_list`: it counts each unit's five equipment ids into a
   256-byte local array, but the ids are 16-bit values and an item tried on in the
   shop's fitting room carries flag bits above the low byte, so sorting the
@@ -975,6 +997,7 @@ written that way.
   0x58), and if that passes the lookup goes on with ENTD unit 3. During Game Over
   event 0x194 with no Ramza in the 21 records it returns -1, not
   `EVENT_RUNTIME_ID_NONE`, which is what its callers test for.
+  Fixed under `PORT`: the Jump test reads the RAM's start when the finder returned NULL.
 - `src/battle/battle_unit_init.c`: stores the spritesheet-slot
   claim (0xffff when all nine slots are taken) in the u8
   `spritesheet_vram_slot` and tests the stored 0xff against 0xffff, so the
@@ -982,7 +1005,7 @@ written that way.
 - `src/battle/battle_ai_load_ability_entry.c`: a Jump ability's CT estimate
   for the acting unit reads `acting_unit`, which is NULL during the AI
   workspace setup at battle start (`acting_unit_id` is 0), so slot 0's Jump
-  divides kernel-RAM bytes.
+  divides kernel-RAM bytes. Fixed under `PORT`: it reads the RAM's start.
 - `src/event/bunit_entrypoint.c` passes a second argument, 0, to the
   one-parameter `bunit_gfx_draw_falloff_shaded_rows`; its other caller passes
   one.
@@ -1241,13 +1264,14 @@ through headers.
 - `battle_effect_update_stage`: its RESTART_SCRIPT phase (6) restarts the effect script after `battle_effect_reset_frame_data_pointer` and `battle_effect_reset_animation_sequences_pointer`, but nothing sets `g_battle_effect_playback_phase` to 6, and the two start pointers those routines restore are never written (0 in BATTLE.BIN). Nothing stores phase 5 either; it has no case and no default, so it would return `result` unset.
 - `src/world/world_gfx_load_wldface_to_frame_buffer.c`: the WLDFACE rectangles (`g_world_wldface_vram_rects`) use x = 1664–1856; the GPU masks VRAM transfer coordinates, so the pages land at x = 640–832.
 - `suzuki_sound_init`: `suzuki_sound_init_sfx_music` reaches `suzuki_smd_insert_music`, which disables and re-enables `g_suzuki_sound_root_counter_2_event` before the initializer opens that event: handle 0 at boot, the handle `suzuki_sound_quit` closed on a soft reset.
-- `src/event/equip_menu_load_images_and_reset_lists.c` and `bunit_gfx_init_vram_and_start_fade.c`: store 16-color CLUTs into the 4-entry `buf1`; they run on into `buf2`, which the frame places directly after it (the source reads as two arrays, the stack holds one).
+- `src/event/equip_menu_load_images_and_reset_lists.c` and `bunit_gfx_init_vram_and_start_fade.c`: store 16-color CLUTs into the 4-entry `buf1`; they run on into `buf2`, which the frame places directly after it (the source reads as two arrays, the stack holds one). Fixed under `PORT`: one array holds both.
+- `battle_target_draw_cursor_and_tile_glow`: passes `&corner0` to `battle_target_calculate_cursor_tile_polygon`, which writes four corners in a row, so it counts on the stack holding `corner1`, `corner2` and `corner3` after it. Fixed under `PORT`: the routine fills an array, copied to the four.
 - EFFECT scripts never run seven state handlers: E000's script calls only `effect_e000_noop` (opcode 07) and E314's names no file function, so native function ids 1 and 90 are bound by nothing; E134/E242 `update_ring_stack_mesh_state`, E454/E455 `map_set_3d_objects_to_state_2_state` and E456 `map_step_freeze_state` sit in callback slots (script opcode 06) that no keyframe selector fires. E457.BIN, which has no code, binds native function 88 (0x801c2578, E259's `effect_update_dome_mesh`; data in its own image) to slot 0, and none of its keyframes names a slot.
 - `src/battle/battle_map_draw_mesh_and_weather.c`: when map command 0x96 (E458) ends, `battle_map_run_weather_command(0x8b)` restores a non-snow rain or storm mid-draw; the mode-0x55 block then re-links `ft3` drops the 0x96 block already linked at OT+2, an ordering-table cycle that holds `DrawSync` until its 240-VBlank timeout.
 - `src/world/world_card_run_menu_screen.c`: its 0xCCD8-byte stack frame, containing packet pools and directory entries, reaches below 0x801ff000 into the top cells of MAIN's game heap (0x801df000-0x801ff000); it is safe only while those cells are free.
 - `src/world/world_name_run_entry_screen.c`: its 0x53E8-byte stack frame, containing its packet pools, reaches below 0x801ff000 into the top cells of MAIN's game heap as well (down to 0x801faa80 on a new game's name entry); it is safe only while those cells are free.
 - `src/world/world_tutorial_command_end.c`: two paths fall off the end of the s32 handler and return a stale nonzero `$v0` (the fade's result, or the 1 just stored), so the formation loop keeps running.
-- `src/world/world_menu_draw_thread_status_indicators.c` and its BUNIT twin (the ATTACK, DEBUGCHR, EQUIP and REQUIRE copies have no caller): while a unit-status banner thread (8 or 7) is being stopped its first parameter is 0, and the panel check reads that "display record" at RAM address 0.
+- `src/world/world_menu_draw_thread_status_indicators.c` and its BUNIT twin `src/shared/menu/menu_draw_thread_status_indicators.c` (the ATTACK, DEBUGCHR, EQUIP and REQUIRE copies have no caller): while a unit-status banner thread (8 or 7) is being stopped its first parameter is 0, and the panel check reads that "display record" at RAM address 0. With OpenBIOS's zeros the record asks for the top panel, which starts to fade in for one frame as the Formation closes; with Sony's words its `x` is 3 and no panel opens (measured in the emulator with each set of words). Fixed under `PORT`: the RAM's start stands for the record, with Sony's words.
 - `src/open/open_script_draw_text_records.c`: passes OT entries by value (`otag[15]`, `otag[8]`) to `AddPrim`; after `ClearOTagR` each holds the physical address of the entry below it, so the credits fade, bands and glyphs link into layers 14 and 7 through the KUSEG mirror.
 - `src/wldcore/wldcore_gfx_step_dissolve_image_upload.c`: the step-0 call (start the dissolve) has no return value of its own; `$v0` keeps its clearing cursor, the address one byte below the band-progress table. Its three callers ignore that result.
 - `src/world/world_menu_build_icon_record.c`: for the Bar's send-unit list (header 0x10) the arrow x reads the "height" of the record at the panel's value pointer, `&g_wldcore_active_menu_value` + 6, which is the upper half of `g_wldcore_proposition_dispatch_days` (0).
@@ -1595,6 +1619,8 @@ through headers.
 - `battle_turn_advance` calls `battle_unit_store_entd_flags_without_control_flag` twice,
   around `battle_menu_reset_unit_record`, which leaves the team flags alone; the first
   call reads `unit->stats` before the null test that guards the second.
+  Fixed under `PORT`: `battle_unit_store_entd_flags_without_control_flag` reads
+  the RAM's start for a unit without battle stats.
 - `battle_effect_start_action_projectile_secondary` tests Throw Shuriken (382) on its
   own before the Item/Throw range 368-393, which already contains it.
 - `battle_formula_steal_exp_hit_sp_x_percent` (formula 0x28) calls
@@ -1671,6 +1697,19 @@ through headers.
   reaches; a program's stack on another machine does not. Fixed under `PORT`: the stacks of the
   game's code lie at `0x80800000`-`0x80FFFFFF` (`src/port/threads.c`), and PSY-Z's
   PS1 mode keeps the PS1's tags.
+- Null pointers: on the PS1 address 0 is the RAM's start, in the BIOS kernel's
+  area, so what the game reads through one depends on the BIOS. Sony's leaves
+  0x00000003, 0x275A0C80 (0x275A0C50 in older ones), 0x03400008 and 0 in the
+  first four words and 2 and 0xFF at `0x60` and `0x68`, and uses no other word
+  below `0x80` but `0x64`, which holds 0 (psx-spx); the emulator's OpenBIOS
+  leaves 0 in the first four and all the rest but the same 2 and 0xFF (the RAM
+  `make trace` records). The entries of this file that say "kernel RAM" name
+  the reads known. Fixed under `PORT`: those that take a value from there do it
+  through `port_ram_if_null`, on the RAM's start, where
+  `port_loader_set_bios_words` writes Sony's words (not with `--replay`, whose
+  traces come from OpenBIOS). An access of the game's code through any other
+  null pointer faults, and `src/port/memory.c` does it on the same RAM and
+  reports the place.
 
 ## Pointers held in 32-bit integers
 

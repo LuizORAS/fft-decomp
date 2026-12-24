@@ -2,6 +2,9 @@
 #include "fft/battle_map.h"
 #include "fft/battle_move.h"
 #include "fft/battle_unit.h"
+#ifdef PORT
+#    include "fft/port.h"
+#endif
 
 /*
  * Returns the signed-16-bit world height at coords after applying unit height,
@@ -31,6 +34,10 @@ s32 battle_gfx_calculate_world_height_from_coords(battle_unit_t* unit, const SVE
     if (unit->stats != 0) {
         tile = battle_map_get_tile_data_pointer(
             coords->vx / BATTLE_MAP_TILE_SIZE, coords->vz / BATTLE_MAP_TILE_SIZE, coords->vy);
+#ifdef PORT
+        /* An off-map point has no tile: the RAM's start stands for it, as on the PS1 (QUIRKS.md). */
+        tile = port_ram_if_null(tile);
+#endif
         if (tile->depth_half_height.depth) {
             flags = battle_move_get_effective_flags(unit->stats);
             sprite = unit->spritesheet_id;

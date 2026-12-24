@@ -2,6 +2,9 @@
 #include "fft/battle_map.h"
 #include "psx/libgte.h"
 #include "psx/types.h"
+#ifdef PORT
+#    include "fft/port.h"
+#endif
 
 /* Lays the unit's shadow quad on the terrain surface under the unit.
  *
@@ -38,6 +41,10 @@ void battle_gfx_calculate_sprite_shadow_from_tile_slope(battle_unit_t* unit) {
     battle_unit_copy_draw_coords(&coords, unit);
     tile = battle_map_get_tile_data_pointer(
         (coords.vx / BATTLE_MAP_TILE_SIZE), (coords.vz / BATTLE_MAP_TILE_SIZE), layer);
+#ifdef PORT
+    /* An off-map point has no tile: the RAM's start stands for it, as on the PS1 (QUIRKS.md). */
+    tile = port_ram_if_null(tile);
+#endif
     depth = tile->depth_half_height;
     height = tile->height + depth.depth;
     slope_type = tile->slope_type;
