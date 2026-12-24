@@ -384,10 +384,14 @@ An entry an edition changes keeps describing the retail code and ends with
   or the four no-act turn menus (0x20, 0x21, 0x32, 0x33), yet the confirm-move
   threads reject Move for 0x21 and 0x33.
 - `battle_menu_resolve_selection` looks the item up in
-  `ability_list.ids` also when it is `MENU_SELECTION_NONE` (0xfffe), unless the
-  skillset is one of the six that take no list entry, and keeps the low nine
-  bits of the halfword 0x1fffc bytes past the list as the selected action's
-  ability and in `g_battle_menu_resolved_item_or_ability`. The turn menu's Wait
+  `ability_list.ids` also when it is `MENU_SELECTION_NONE` (0xfffe): every
+  path does but commands 0x12, 0xfe and 0xff, the crystal pickup, menus 0x19
+  and 0x64 on, command 12, an option of 0xfe or 0xff, the six skillsets that
+  take no list entry and Anything while `g_menu_skillset_build_result` is 0.
+  It keeps the low nine bits of the halfword 0x1fffc bytes past the
+  list's start in `g_battle_menu_resolved_item_or_ability` and as the selected
+  action's ability (its low byte as the item for Item, Draw Out and Throw).
+  The turn menu's Wait
   (row 2) comes there with skillset 0, seven times in
   `make trace SESSION=new-game`'s run, which waits on each of Ramza's turns, and
   the halfword lies in the overlay window, so its value follows the disc's
@@ -669,7 +673,8 @@ An entry an edition changes keeps describing the retail code and ends with
   the position it returns, which `battle_effect_list_valid_unit_targeting_data`
   copies into its obstacle list in the scratchpad; and the effect camera's
   keyframe moves (`battle_camera_start_parent_keyframe_moves`,
-  `battle_camera_start_child_keyframe_moves`) pass
+  `battle_camera_start_child_keyframe_moves`) and a critical weapon hit
+  (`battle_effect_weapon_hit_secondary_handler`) pass
   `battle_camera_execute_zoom_command` a zoom and
   `battle_camera_execute_position_command` a position whose three coordinates
   alone `battle_effect_convert_svector_to_vector` sets, and their padding goes
@@ -682,14 +687,20 @@ An entry an edition changes keeps describing the retail code and ends with
   `wldcore_gfx_draw_projected_map_tiles` never sets the `pad1` and `pad2` of its
   `POLY_FT4`, which `GsSortPoly` copies into the packet area
   (`g_wldcore_gfx_world_primitive_buffers`), where the GPU ignores them. No code
-  reads the `cd` bytes or the paddings.
+  uses the `cd` bytes or the paddings but to copy them whole.
 - `battle_effect_request_action_effect` fills its init record only as far as
   what it holds: the bytes a target's type does not use, the targets past
   `target_count`, the caster's result, the spectators past `spectator_count`
   and the tile's type and padding are what the stack held.
   `battle_effect_request_ability_effect` copies the record whole into
   `g_battle_effect_coord_data`, and `battle_effect_init_secondary` its caster
-  and targets into the secondary effects' records.
+  and first target into each secondary effect's record.
+- `battle_effect_request_action_effect` lists as spectators the units with
+  stats in every runtime slot but the caster's that are not targets, up to 15
+  with no target, into `spectator_ids`, which holds 14: a fifteenth goes into
+  the first byte of `target_tile` (its type, which nothing sets). It needs all
+  16 runtime slots taken and a strike with no target; whether a battle gets
+  there was not traced.
 - `src/battle/battle_ai_evaluate_self_target_origins.c`: suspension during the
   first origin's target search marks the second-origin stage, so resuming skips
   the moved-origin pass. War of the Lions (PSP) does the same.
@@ -1633,12 +1644,20 @@ through headers.
   refused reads and stalls in `error_count`, which nothing reads, so a disc error
   restarts the read indefinitely. `main_file_poll_load` also counts `wait_frames`,
   which nothing reads; its stall timeout uses `g_main_system_frame_timer`.
+- `wldcore_file_poll_vram_image_stream` restarts a stalled read (more than
+  0x40000 polls without a sector, or the drive's error bit) at `lba + sector_index` but sets
+  `sector_index` back to 0 and keeps `sector_count`, so it reads as many sectors
+  past the file's end as it had read and loads them into VRAM as rectangles,
+  and a second restart seeks to `lba` plus the sectors read since the first.
+  Only a read that stalls takes this path.
 - `wldcore_map_load_texture` waits for the world map's texture in a loop that
-  calls `wldcore_file_poll_vram_image_stream` and never `VSync`: the read waits
-  for four vertical blanks after its mode command (`g_main_system_frame_timer`,
-  which the blank's callback counts) and for the drive's sectors (`CdReady`), so
-  the loop counts on the console's interrupts coming while it spins. The other
-  callers of that poller and of `main_file_poll_load` run once a frame. Fixed
+  calls `wldcore_file_poll_vram_image_stream` and never waits for a vertical
+  blank (the `VSync(-1)` of LIBCD's and LIBGPU's time-outs only reads the
+  count): the read waits for four vertical blanks after its mode command
+  (`g_main_system_frame_timer`, which the blank's callback counts) and for the
+  drive's sectors (`CdReady`), so the loop counts on the console's interrupts
+  coming while it spins. The other callers of that poller and of
+  `main_file_poll_load` wait for one or more vertical blanks on each pass. Fixed
   under `PORT`: each pass calls `port_spin`, which runs the console's time to
   its next interrupt (PSY-Z's `Psyz_ClockSpin`; on the replay clock, the
   trace's).
