@@ -1,9 +1,10 @@
 // port_twins.go tests the port's C of what the game has in assembly, which
 // only the port compiles, against the assembly: the C twin of each routine,
 // the C under PORT of each C function that holds assembly, and the GTE
-// operations (psx/gte.h). make build EDITION=port builds each routine and
-// function at its PS1 address, as make check does, and the GTE operations
-// with the PS1's compiler, and writes their words to
+// operations (psx/gte.h); and the port's divisions (src/port/divide.h). make
+// build EDITION=port builds each routine and function at its PS1 address, as
+// make check does, and the GTE operations and the divisions with the PS1's
+// compiler, and writes their words to
 // build/<edition>/<target>/test/twin_code.h; links the test program
 // (src/port/test/twin_test.c), which runs them through an interpreter of the
 // R3000 beside the port's code; and runs it where the host runs the target's
@@ -261,19 +262,23 @@ func (p project) portCalledWords(resolver symbolResolver, twins []portTwin, rout
 	return routines, nil
 }
 
-// gteOperations is the source of the GTE operations' functions, which the
-// PS1's compiler and the port's both build. The test places the PS1's at
-// gteOperationsAddr: they hold no address, so any does.
+// gteOperations and portDivisions are the sources of the GTE operations'
+// functions and of the divisions', which the PS1's compiler and the port's
+// both build. The test places the PS1's at these addresses: they hold no
+// address, so any does.
 const (
 	gteOperations     = "src/port/test/gte_operations.c"
 	gteOperationsAddr = 0x80100000
+	portDivisions     = "src/port/test/divisions.c"
+	portDivisionsAddr = 0x80110000
 )
 
-// portGTEOperations compiles gteOperations with the PS1's compiler and
-// returns its functions.
-func (p project) portGTEOperations() ([]portRoutine, error) {
+// portTestFunctions compiles source with the PS1's compiler and returns its
+// functions, placed from addr on.
+func (p project) portTestFunctions(source string, addr uint32) ([]portRoutine, error) {
 	profile, _ := compilerProfileNamed(defaultProfile)
-	path, err := p.compileHistoricalObject(filepath.Join(p.root, gteOperations), filepath.Join(p.workDir("twins"), "gte_operations"), profile)
+	object := strings.TrimSuffix(filepath.Base(source), ".c")
+	path, err := p.compileHistoricalObject(filepath.Join(p.root, source), filepath.Join(p.workDir("twins"), object), profile)
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +288,7 @@ func (p project) portGTEOperations() ([]portRoutine, error) {
 	}
 	defer file.Close()
 	if file.Section(".rel.text") != nil {
-		return nil, fmt.Errorf("%s: a function uses an address", gteOperations)
+		return nil, fmt.Errorf("%s: a function uses an address", source)
 	}
 	symbols, err := file.Symbols()
 	if err != nil {
@@ -293,20 +298,20 @@ func (p project) portGTEOperations() ([]portRoutine, error) {
 	if err != nil {
 		return nil, err
 	}
-	var operations []portRoutine
+	var functions []portRoutine
 	for _, symbol := range symbols {
 		if elf.ST_TYPE(symbol.Info) == elf.STT_FUNC {
-			operations = append(operations, portRoutine{name: symbol.Name, addr: gteOperationsAddr + uint32(symbol.Value), text: text[symbol.Value : symbol.Value+symbol.Size]})
+			functions = append(functions, portRoutine{name: symbol.Name, addr: addr + uint32(symbol.Value), text: text[symbol.Value : symbol.Value+symbol.Size]})
 		}
 	}
-	if len(operations) == 0 {
-		return nil, fmt.Errorf("%s: no function", gteOperations)
+	if len(functions) == 0 {
+		return nil, fmt.Errorf("%s: no function", source)
 	}
-	return operations, nil
+	return functions, nil
 }
 
-// testPortTwins builds the PS1's routine of each twin link has and of each
-// GTE operation, builds the test that runs each beside the port's code in
+// testPortTwins builds the PS1's routine of each twin link has, of each GTE
+// operation and of each division, builds the test that runs each beside the port's code in
 // dir and runs it where the host runs target's programs.
 func (p project) testPortTwins(config *projectConfig, dir, target string, link *portLink, jobs int) error {
 	resolver := newSymbolResolver(config)
@@ -342,11 +347,15 @@ func (p project) testPortTwins(config *projectConfig, dir, target string, link *
 	if err != nil {
 		return fmt.Errorf("port %s: %w", target, err)
 	}
-	operations, err := p.portGTEOperations()
+	operations, err := p.portTestFunctions(gteOperations, gteOperationsAddr)
 	if err != nil {
 		return fmt.Errorf("port %s: the GTE operations: %w", target, err)
 	}
-	routines = append(routines, operations...)
+	divisions, err := p.portTestFunctions(portDivisions, portDivisionsAddr)
+	if err != nil {
+		return fmt.Errorf("port %s: the divisions: %w", target, err)
+	}
+	routines = append(append(routines, operations...), divisions...)
 	if err := writeFileIfChanged(filepath.Join(dir, "test", "twin_code.h"), portTwinCode(link.prefix, routines)); err != nil {
 		return err
 	}
@@ -355,7 +364,7 @@ func (p project) testPortTwins(config *projectConfig, dir, target string, link *
 	}
 	program := filepath.Join(dir, "fft_twin_test")
 	if !portRunsHere(target) {
-		fmt.Printf("port %s: twin test built over %d routines and %d GTE operations (%s.exe), to run on its system\n", target, len(link.twins), len(operations), p.relative(program))
+		fmt.Printf("port %s: twin test built over %d routines, %d GTE operations and %d divisions (%s.exe), to run on its system\n", target, len(link.twins), len(operations), len(divisions), p.relative(program))
 		return nil
 	}
 	output, err := exec.Command(program).CombinedOutput()

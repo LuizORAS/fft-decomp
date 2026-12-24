@@ -77,3 +77,27 @@ func TestSkipPortPlatform(t *testing.T) {
 		t.Fatal("an orphan outside src/port passed")
 	}
 }
+
+func TestPortCPUDivisions(t *testing.T) {
+	disassembly := strings.Join([]string{
+		"00000000 <battle_a>:",
+		"   0:\t51                                              \tpush   %ecx",
+		"   1:\te8 fc ff ff ff                                  \tcall   2 <battle_a+0x2>",
+		"\t\t\t2: R_386_PC32\tport_divide_signed",
+		"00000010 <battle_b>:",
+		"  10:\tf7 f9                                           \tidiv   %ecx",
+		"  12:\tf7 74 24 08                                     \tdivl   0x8(%esp)",
+		"  16:\td8 f1                                           \tfdiv   %st(1),%st",
+	}, "\n")
+	want := []string{"battle_b: idiv   %ecx", "battle_b: divl   0x8(%esp)"}
+	got := portCPUDivisions([]byte(disassembly))
+	for index := range got {
+		got[index] = strings.Join(strings.Fields(got[index]), " ")
+	}
+	for index := range want {
+		want[index] = strings.Join(strings.Fields(want[index]), " ")
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

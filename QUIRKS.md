@@ -241,12 +241,15 @@ An entry an edition changes keeps describing the retail code and ends with
   `battle_effect_spawn_particle_motion`.
   More generally, GCC 2.6.3 turns a division by a constant into a multiply,
   so nearly every `div`/`divu` in the game divides by a variable: 1192 in
-  game code, of which 84 carry the compiler's zero check (`break 7`) and 33
-  follow a branch on the divisor. The other 1060, in 109 distinct functions
-  (726 in five routines copied across the EFFECT overlays), rely on the
-  divisor never being zero or on the R3000 result when it is. A native build
-  must give each the R3000 result through a helper or guard it: x86 raises
-  SIGFPE and ARM64 returns 0.
+  game code, of which 84 carry the compiler's zero check (`break 7`, an
+  exception at which PCSX-Redux's BIOS stops). The other 1108, in 127 sources
+  (734 in five routines copied across the EFFECT overlays), rely on the
+  divisor never being zero or on the R3000 result when it is. On other CPUs
+  that result differs: x86 traps by zero, and on 0x80000000 / -1 too, and
+  ARM64 gives a quotient of 0 by zero.
+  Fixed under `PORT`: each division gives the R3000's result
+  (`src/port/divide.h`), one with the compiler's check too, which goes on
+  where the PS1 stops.
 - Locals read before any assignment, so the value is whatever the caller left
   in a register: `battle_menu_icon_timed_thread` and `world_menu_icon_timed_thread`
   test `unset` (`$s6`) and, when it is nonnegative, lower `g_thread_current_id`

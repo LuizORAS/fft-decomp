@@ -32,9 +32,9 @@ add_subdirectory(${FFT_ROOT}/external/psyz/psyz psyz)
 # through a null pointer reads the kernel area, which memory.c gives it)
 # and, on Windows, GCC's bit-field layout, which the size asserts check. Each
 # call returns to its caller, as GCC 2.6.3 made no sibling calls: the return
-# address names the function that calls (the replay's check, replay.c). A
-# call to an undeclared function fails, as make decl-check fails on one in
-# the code the PS1 builds.
+# address names the function that calls (the replay's check, replay.c). Each
+# division gives the R3000's result (divide.h). A call to an undeclared
+# function fails, as make decl-check fails on one in the code the PS1 builds.
 # Each global is its PS1 address, a constant in the instruction, so the code
 # is not position-independent (on Linux, GCC's default).
 function(fft_port_game target)
@@ -45,6 +45,7 @@ function(fft_port_game target)
         -undef -nostdinc -funsigned-char -fwrapv -fno-strict-aliasing -fcommon
         -fno-delete-null-pointer-checks -fno-isolate-erroneous-paths-dereference -fno-optimize-sibling-calls
         -fno-aggressive-loop-optimizations
+        -include ${CMAKE_CURRENT_SOURCE_DIR}/divide.h
         -Werror=implicit-function-declaration)
     if(WIN32)
         target_compile_options(${target} PRIVATE -mno-ms-bitfields)
@@ -71,8 +72,8 @@ add_library(fft_traps OBJECT EXCLUDE_FROM_ALL ${CMAKE_BINARY_DIR}/link/traps.c)
 fft_port_game(fft_traps)
 
 # The port's platform layer: the PS1's memory (memory.c), the game's threads
-# (threads.c), the reset (reset.c), the loader of the player's disc
-# (loader.c) and the program's main (main.c), in C99 with the system's
+# (threads.c), the reset (reset.c), the R3000's divisions (divide.c), the
+# loader of the player's disc (loader.c) and the program's main (main.c), in C99 with the system's
 # headers and what they give the game's code (include/fft/port.h).
 function(fft_port_platform target)
     set_target_properties(${target} PROPERTIES C_STANDARD 99 C_EXTENSIONS ON)
@@ -85,7 +86,7 @@ endfunction()
 
 # This library does not see PSY-Z's headers, whose setjmp.h (the PS1's) would
 # hide the system's from reset.c.
-add_library(fft_platform STATIC memory.c reset.c threads.c)
+add_library(fft_platform STATIC divide.c memory.c reset.c threads.c)
 fft_port_platform(fft_platform)
 
 # The loader reads the disc (disc.c), checks it with SHA-256 (sha256.c)
@@ -135,13 +136,13 @@ fft_port_program(fft_memory_test)
 # The test of the port's C of what the game has in assembly: the twins of the
 # routines and the C functions that hold some, and the Psy-Q libraries' C the
 # port compiles (link/twins.rsp, the copies of their objects), and the GTE
-# operations, each against the PS1's words, which make build EDITION=port
-# writes to test/twin_code.h; and of the reset. The functions those call that
+# operations and the divisions, each against the PS1's words, which make build
+# EDITION=port writes to test/twin_code.h; and of the reset. The functions those call that
 # need PSY-Z's GPU, its drive or the console go to the test's recorder
 # (--wrap).
-add_library(fft_gte_operations OBJECT EXCLUDE_FROM_ALL test/gte_operations.c)
-fft_port_game(fft_gte_operations)
-add_executable(fft_twin_test EXCLUDE_FROM_ALL test/twin_test.c $<TARGET_OBJECTS:fft_gte_operations>)
+add_library(fft_twin_operations OBJECT EXCLUDE_FROM_ALL test/gte_operations.c test/divisions.c)
+fft_port_game(fft_twin_operations)
+add_executable(fft_twin_test EXCLUDE_FROM_ALL test/twin_test.c $<TARGET_OBJECTS:fft_twin_operations>)
 fft_port_platform(fft_twin_test)
 target_include_directories(fft_twin_test PRIVATE ${CMAKE_BINARY_DIR}/test)
 target_link_options(fft_twin_test PRIVATE @${CMAKE_BINARY_DIR}/link/twins.rsp ${CMAKE_BINARY_DIR}/link/globals.ld

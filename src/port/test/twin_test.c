@@ -1,7 +1,7 @@
 /* The test of the port's C of what the PS1 runs in assembly: the C twins of
  * the routines, the C under PORT of the C functions that hold assembly, and
- * the GTE operations (gte_operations.c); and of the C of the Psy-Q libraries
- * the port compiles. The words of each (twin_code.h, which make build
+ * the GTE operations (gte_operations.c); of the divisions (divisions.c); and
+ * of the C of the Psy-Q libraries the port compiles. The words of each (twin_code.h, which make build
  * EDITION=port writes from the PS1's build) run through a small interpreter
  * of the R3000, then the port's code runs, over the same RAM, GTE and
  * arguments, drawn at random. A call to another routine of the test runs its
@@ -1155,6 +1155,42 @@ static void test_gte_operations(int count) {
     }
 }
 
+/* ---- the divisions ---- */
+
+/* Whether routine is one of divisions.c's. */
+static int is_division(const routine_t* routine) {
+    return strncmp(routine->name, "test_divide_", 12) == 0;
+}
+
+/* Each over every pair of the edges, by zero and past the range among them,
+ * then at random. They work in registers, so the RAM is not compared. */
+static void test_divisions(int count) {
+    static const uint32_t edges[] = { 0, 1, 2, 3, 100, 0x7fff, 0x8000, 0xffff, 0x10000, 0x20000, 0x7fffffff,
+        0x80000000u, 0x80000001u, 0xffff8000u, 0xffffff9cu, 0xffffffffu };
+    enum { EDGES = sizeof edges / sizeof *edges };
+    int i, j;
+    for (i = 0; i < ROUTINES; i++) {
+        routine_t* routine = &routines[i];
+        if (!is_division(routine)) {
+            continue;
+        }
+        for (j = 0; j < EDGES * EDGES + count; j++) {
+            uint32_t a = j < EDGES * EDGES ? edges[j / EDGES] : (uint32_t)number();
+            uint32_t b = j < EDGES * EDGES ? edges[j % EDGES] : (uint32_t)number();
+            uint32_t divisor = b;
+            if (strcmp(routine->name, "test_divide_by_memory") == 0) {
+                *(uint32_t*)(uintptr_t)ARENA = b;
+                divisor = ARENA;
+            }
+            runs++;
+            if (routine->twin(a, divisor, 0, 0) != interpret(routine, a, divisor, 0, 0)) {
+                printf("twin test: %s of 0x%08x by 0x%08x\n", routine->name, a, b);
+                differs(routine->name, "its result");
+            }
+        }
+    }
+}
+
 /* ---- the threads ---- */
 
 /* A slot of g_threads (include/fft/thread.h): its size, its parts and how
@@ -2275,7 +2311,7 @@ static int scale;
 
 /* The tests, on the game's main thread, as the game's code runs. */
 static int run_tests(void) {
-    int compared, operations = 0, i;
+    int compared, operations = 0, divisions = 0, i;
 
     test_math(5000 * scale);
     test_clears(200 * scale);
@@ -2283,6 +2319,7 @@ static int run_tests(void) {
     test_blits(400 * scale);
     test_map(1000 * scale);
     test_gte_operations(100 * scale);
+    test_divisions(1000 * scale);
     test_thread_reads(100 * scale);
     test_copies(200 * scale);
     test_texts(200 * scale);
@@ -2303,15 +2340,17 @@ static int run_tests(void) {
     compared = check_coverage();
     for (i = 0; i < ROUTINES; i++) {
         operations += is_gte_operation(&routines[i]);
+        divisions += is_division(&routines[i]);
     }
     if (differences != 0) {
         printf("twin test: %d differences\n", differences);
         return 1;
     }
-    printf("twin test: passed: the PS1's code and the port's C agree on %d routines, %d of them GTE operations, over "
-           "%u runs (%u map polygons, %u of them drawn; %u thread switches), and the reset goes back to the game "
-           "loop\n",
-        compared, operations, runs, map_polygons, map_linked, thread_switches);
+    printf(
+        "twin test: passed: the PS1's code and the port's C agree on %d routines, %d of them GTE operations and %d "
+        "divisions, over %u runs (%u map polygons, %u of them drawn; %u thread switches), and the reset goes back to "
+        "the game loop\n",
+        compared, operations, divisions, runs, map_polygons, map_linked, thread_switches);
     return 0;
 }
 

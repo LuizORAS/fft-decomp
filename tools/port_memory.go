@@ -1,5 +1,6 @@
-// port_memory.go tests the port's fault handler (src/port/memory.c) over the
-// game's code. The handler does a faulting instruction again on the PS1's
+// port_memory.go reads the disassembly of the game's code: it tests the
+// port's fault handler (src/port/memory.c) over it and checks that no
+// division in it is the CPU's own (src/port/divide.h). The handler does a faulting instruction again on the PS1's
 // RAM, so its test runs one instruction of each form of memory access the
 // game's objects hold: make build EDITION=port writes them to
 // build/<edition>/<target>/test/memory_forms.h, builds the test program
@@ -36,6 +37,8 @@ var (
 	// An instruction of objdump -d --insn-width=16: its bytes, mnemonic and
 	// operands.
 	portInstructionLine = regexp.MustCompile(`^\s+[0-9a-f]+:\t((?:[0-9a-f]{2} )+)\s*\t(\S+)\s*(.*)$`)
+	portFunctionLine    = regexp.MustCompile(`^[0-9a-f]+ <(.+)>:$`)
+	portDivisionName    = regexp.MustCompile(`^i?div[bwl]?$`)
 	portMemoryOperand   = regexp.MustCompile(`(-?0x[0-9a-f]+)?\((?:%(\w+))?(?:,%(\w+)(?:,(\d))?)?\)`)
 	portSymbolNote      = regexp.MustCompile(`\s*<[^>]*>`)
 	portRegisterName    = regexp.MustCompile(`%[a-z]+`)
@@ -104,6 +107,25 @@ func portMemoryForms(disassembly []byte) ([]portMemoryForm, error) {
 	return forms, nil
 }
 
+// portCPUDivisions returns the divisions a disassembly leaves to the CPU,
+// each with its function. The game's objects hold none: src/port/divide.h
+// makes each a call that gives the R3000's result.
+func portCPUDivisions(disassembly []byte) []string {
+	var divisions []string
+	function := ""
+	for _, line := range strings.Split(string(disassembly), "\n") {
+		if match := portFunctionLine.FindStringSubmatch(line); match != nil {
+			function = match[1]
+			continue
+		}
+		match := portInstructionLine.FindStringSubmatch(line)
+		if match != nil && portDivisionName.MatchString(match[2]) {
+			divisions = append(divisions, fmt.Sprintf("%s: %s", function, strings.TrimSpace(match[2]+" "+match[3])))
+		}
+	}
+	return divisions
+}
+
 // portMemoryFormsHeader is memory_forms.h: one initializer per form.
 func portMemoryFormsHeader(target string, forms []portMemoryForm) []byte {
 	var out bytes.Buffer
@@ -168,8 +190,9 @@ func portRunsHere(target string) bool {
 const portGameObjects = "CMakeFiles/fft.dir/"
 
 // testPortMemory writes the forms of memory access in the game's objects of
-// dir, builds the test of the fault handler and runs it where the host runs
-// target's programs: once over every form, which must all agree with the
+// dir, in which no division may be the CPU's own (portCPUDivisions), builds
+// the test of the fault handler and runs it where the host runs target's
+// programs: once over every form, which must all agree with the
 // CPU, once with a fault outside the game's code, once with a jump into the
 // PS1's RAM and once with a thread past the end of its stack, each of which
 // must stop the program with status 3.
@@ -192,6 +215,10 @@ func (p project) testPortMemory(dir, target string, jobs int) error {
 	disassembly, err := disassemblePortObjects(objdump, objects, jobs)
 	if err != nil {
 		return err
+	}
+	if divisions := portCPUDivisions(disassembly); len(divisions) > 0 {
+		return fmt.Errorf("port %s: divisions of the game's code that src/port/divide.h does not take, so the CPU would trap by zero:\n  %s",
+			target, strings.Join(divisions, "\n  "))
 	}
 	forms, err := portMemoryForms(disassembly)
 	if err != nil {
