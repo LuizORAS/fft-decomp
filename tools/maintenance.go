@@ -17,11 +17,16 @@ func validSHA256(value string) bool {
 	return err == nil && len(decoded) == 32
 }
 
+// validateSourceInventory checks that the .c and .s files under relative,
+// apart from the port's platform code, are the ones expected lists.
 func validateSourceInventory(root, relative string, expected map[string]bool, owner string) error {
 	base := filepath.Join(root, filepath.FromSlash(relative))
 	seen := make(map[string]bool)
 	err := filepath.WalkDir(base, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
+			return err
+		}
+		if err := skipPortPlatform(root, path, entry); err != nil {
 			return err
 		}
 		if entry.IsDir() || (filepath.Ext(path) != ".c" && filepath.Ext(path) != ".s") {

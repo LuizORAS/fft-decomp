@@ -6,7 +6,7 @@
  * distance between the current and requested position/rotation and the speed.
  *
  * WORLD's copy, world_script_focus_speed, is built with the division checks.
- * rotation_sum is genuinely uninitialised in the target (s6 is never set). */
+ * rotation_sum is genuinely uninitialised in the target (s6 is never set; QUIRKS.md). */
 void script_focus_speed(u8* parameters, s32* position, s32* rotation) {
     s32 position_delta[4]; /* four slots: the target spaces the arrays 0x10 apart */
     s32 rotation_delta[4];
@@ -16,6 +16,11 @@ void script_focus_speed(u8* parameters, s32* position, s32* rotation) {
     s32 position_sum;
     s32 rotation_sum;
 
+#ifdef PORT
+    /* The port starts the sum from what $s6 holds in the event dispatchers on the PS1, the next instruction's
+     * opcode (QUIRKS.md). */
+    rotation_sum = parameters[sizeof(event_focus_speed_parameters_t)];
+#endif
     /* A separate typed Camera cursor reorders the original argument saves. */
     speed = script_load_halfword(((event_focus_speed_parameters_t*)parameters)->speed_le);
     parameters += sizeof(event_focus_speed_parameters_t);

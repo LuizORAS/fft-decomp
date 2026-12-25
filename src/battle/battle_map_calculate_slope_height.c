@@ -1,5 +1,8 @@
 #include "fft/battle_map.h"
 #include "psx/types.h"
+#ifdef PORT
+#    include "fft/port.h"
+#endif
 
 /* Surface height for a slope rising (UP) or falling (DOWN) across the tile. */
 #define SLOPE_PRODUCT(f) ((f) * (half * MAP_HEIGHT_STEP))
@@ -29,6 +32,10 @@ s32 battle_map_calculate_slope_height(const SVECTOR* coords, s32 map_z) {
     tile_pos[0] = coords->vx / BATTLE_MAP_TILE_SIZE;
     tile_pos[1] = coords->vz / BATTLE_MAP_TILE_SIZE;
     tile = battle_map_get_tile_data_pointer(tile_pos[0], tile_pos[1], (u8)map_z);
+#ifdef PORT
+    /* An off-map point has no tile: the RAM's start stands for it, as on the PS1 (QUIRKS.md). */
+    tile = port_ram_if_null(tile);
+#endif
     base = -(tile->height * MAP_HEIGHT_STEP);
     half = tile->depth_half_height.half_height;
     result = base;

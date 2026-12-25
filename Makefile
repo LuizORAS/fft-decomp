@@ -2,11 +2,16 @@ DOCKER ?= docker
 # The tag follows the image inputs, so editing them rebuilds on the next call.
 IMAGE_TAG := $(shell cat Dockerfile .dockerignore tools/go.mod tools/go.sum 2>/dev/null | cksum | cut -d' ' -f1)
 IMAGE ?= fft-decomp-dev:$(IMAGE_TAG)
+# The port's image: the Dockerfile's port stage, the one above plus the
+# port's compilers, which make port-image builds.
+PORT_IMAGE ?= fft-decomp-port:$(IMAGE_TAG)
 BEAR ?= bear
 EDITOR_CC ?= clang
 PCSX_REDUX ?= /Applications/PCSX-Redux.app/Contents/MacOS/PCSX-Redux
 # make scenario's memory card saves, outside the checkout: never committed.
 SAVES ?= $(HOME)/fft-saves
+# make trace's session: orbonne or new-game.
+SESSION ?= orbonne
 # make scenario's NAME counts only from the command line: WSL's environment
 # sets NAME to the computer's name.
 SCENARIO_NAME = $(if $(filter command line,$(origin NAME)),$(NAME))
@@ -48,7 +53,14 @@ DOCKER_RUN = $(DOCKER) run --rm --init --pull=never --log-driver=none $(DOCKER_R
 # tools/ is rebuilt from the working tree on every call (incrementally, via
 # build/cache/go), so edits apply on the next command. A container-local copy
 # runs, since Docker Desktop can report a just-written bind-mounted binary busy.
-TOOLS = $(DOCKER_RUN) $(IMAGE) sh -c 'go build -C tools -o ../build/bin/tools . && cp build/bin/tools /tmp/tools && exec /tmp/tools "$$@"' tools
+TOOLS_RUN = sh -c 'go build -C tools -o ../build/bin/tools . && cp build/bin/tools /tmp/tools && exec /tmp/tools "$$@"' tools
+TOOLS = $(DOCKER_RUN) $(IMAGE) $(TOOLS_RUN)
+PORT_TOOLS = $(DOCKER_RUN) $(PORT_IMAGE) $(TOOLS_RUN)
+
+# The editions that build PORT: make build builds them in the port's image,
+# from the PSY-Z submodule.
+PORT_EDITIONS := port
+PORT_BUILD = $(filter $(PORT_EDITIONS),$(strip $(EDITION)))
 
 # clang-format comes from the image, so every host formats identically.
 FORMAT = $(DOCKER_RUN) $(IMAGE) bash -o pipefail -c 'find src include -type f \( -name "*.c" -o -name "*.h" \) -print0 | sort -z | xargs -0 -r clang-format --style=file "$$@"' clang-format
@@ -61,16 +73,36 @@ help: ## Show this help
 
 .PHONY: _docker-build
 _docker-build:
-	$(DOCKER) build --tag $(IMAGE) .
+	$(DOCKER) build --target dev --tag $(IMAGE) .
+
+.PHONY: _docker-build-port
+_docker-build-port:
+	$(DOCKER) build --target port --tag $(PORT_IMAGE) .
 
 # Build the image only when it is missing; `make bootstrap` always rebuilds.
 .PHONY: image
 image:
 	@$(DOCKER) image inspect "$(IMAGE)" >/dev/null 2>&1 || $(MAKE) --no-print-directory _docker-build
 
+# The port's image, likewise built only when it is missing.
+.PHONY: port-image
+port-image:
+	@$(DOCKER) image inspect "$(PORT_IMAGE)" >/dev/null 2>&1 || $(MAKE) --no-print-directory _docker-build-port
+
+# PSY-Z and the one of its own submodules the port builds, fetched when
+# missing.
+.PHONY: port-submodules
+port-submodules:
+	@test -f external/psyz/psyz/CMakeLists.txt || git submodule update --init external/psyz
+	@test -f external/psyz/external/SDL/CMakeLists.txt || git -C external/psyz submodule update --init external/SDL
+
 .PHONY: image-name
 image-name:
 	@echo "$(IMAGE)"
+
+.PHONY: port-image-name
+port-image-name:
+	@echo "$(PORT_IMAGE)"
 
 .PHONY: bootstrap
 bootstrap: _docker-build ## Rebuild the Docker image, check-config, and extract scus-94221.bin if present
@@ -83,15 +115,16 @@ extract: image ## Extract scus-94221.bin (automatic for build, patch-check and c
 	@$(TOOLS) extract
 
 .PHONY: build
-build: image ## Link each module whole from its objects and the bytes between them, taking each name another module places from that module's link, compare with the original (function hashes without the BIN), fail on an image past its RAM window and print each window's room; every module with the BIN also builds the disc in build/disc (MODULE=x); SHIFT=N links a test disc with every module N bytes up in build/shift and checks every word against the original (needs the BIN); EDITION=E builds that edition of target/editions.yaml in build/E
-	@if [ -f scus-94221.bin ]; then $(MAKE) --no-print-directory extract; fi
-	@$(TOOLS) build $(if $(strip $(MODULE)),--module="$(MODULE)") $(if $(strip $(SHIFT)),--shift="$(SHIFT)") $(EDITION_ARG)
+build: $(if $(PORT_BUILD),port-image port-submodules,image) ## Link each module whole from its objects and the bytes between them, taking each name another module places from that module's link, compare with the original (function hashes without the BIN), fail on an image past its RAM window and print each window's room; every module with the BIN also builds the disc in build/disc (MODULE=x); SHIFT=N links a test disc with every module N bytes up in build/shift and checks every word against the original (needs the BIN); EDITION=E builds that edition of target/editions.yaml in build/E; EDITION=port builds the native port in build/port with CMake, in the port's image, for each target or those PORT_TARGET names (linux32, win32)
+	@if [ -z "$(PORT_BUILD)" ] && [ -f scus-94221.bin ]; then $(MAKE) --no-print-directory extract; fi
+	@$(if $(PORT_BUILD),$(PORT_TOOLS),$(TOOLS)) build $(if $(strip $(MODULE)),--module="$(MODULE)") $(if $(strip $(SHIFT)),--shift="$(SHIFT)") $(EDITION_ARG) $(if $(strip $(PORT_TARGET)),--port-target="$(PORT_TARGET)")
 
 # make patch builds the whole edition first, so that the patch gives the
 # disc the tree builds.
 .PHONY: patch
 patch: image ## Build an edition, then its xdelta3 patch from scus-94221.bin with a cue sheet and a README.txt in build/E/release, applied to a temporary copy and checked (EDITION=dc; needs the BIN)
 	@test -n "$(strip $(EDITION))" || { echo "make patch makes an edition's patch: give EDITION=dc"; exit 2; }
+	@test -z "$(PORT_BUILD)" || { echo "make patch makes a PS1 disc's patch; edition $(EDITION) builds the native port"; exit 2; }
 	@test -f scus-94221.bin || { echo "make patch needs scus-94221.bin, the disc image the patch applies to"; exit 2; }
 	@$(MAKE) --no-print-directory build EDITION="$(EDITION)" MODULE= SHIFT=
 	@$(TOOLS) patch $(EDITION_ARG)
@@ -232,8 +265,23 @@ smoke: ## Boot the original and the shifted test disc in PCSX-Redux and pass eac
 	PCSX_REDUX="$(PCSX_REDUX)" sh tools/emulator.sh build/$(if $(strip $(EDITION)),$(strip $(EDITION))/)smoke/runs.txt
 	@$(TOOLS) smoke report $(EDITION_ARG)
 
+.PHONY: trace
+trace: ## Record one of make smoke's sessions in PCSX-Redux for the native port's comparison with the emulator, after make build (the original disc) or make build EDITION=dc: SESSION=orbonne (a new game to the first battle's main loop, about a minute) or SESSION=new-game (to the save, about 18 minutes); the RAM's changes at each wait for the vertical blank and where each interrupt landed, checked, compressed and summed up in trace.txt (PCSX_REDUX=path; build/trace or build/dc/trace)
+	test -x "$(PCSX_REDUX)"
+	@$(TOOLS) trace prepare $(EDITION_ARG) --session="$(SESSION)"
+	PCSX_REDUX="$(PCSX_REDUX)" sh tools/emulator.sh build/$(if $(strip $(EDITION)),$(strip $(EDITION))/)trace/runs.txt
+	@$(TOOLS) trace report $(EDITION_ARG) --session="$(SESSION)" --emulator="$$(sha256sum "$(PCSX_REDUX)" | cut -d' ' -f1)"
+
 # SAVES is mounted read-only for scenario prepare, which checks the save a
 # scenario names; the emulator's sha256 is part of each cached situation's key.
+.PHONY: port-route
+port-route: port-image ## Run the native port's program over scus-94221.bin along make smoke's route, a new game to the save on a memory card image, then Continue through Gariland to the world map's formation screen, after make build EDITION=port; compare its title and first battle pictures with make smoke EDITION=dc's pixel for pixel and print how far the others are (about 11 minutes; output, pictures and card in build/port/linux32/route)
+	@$(PORT_TOOLS) port-route
+
+.PHONY: port-replay
+port-replay: port-image ## After make trace EDITION=dc [SESSION=s] and make build EDITION=port: the linux32 program over scus-94221.bin follows the emulator's trace on PSY-Z's replay clock, each call of the game checked against the trace's and each interrupt where the trace has it, then its RAM at each wait is compared with the emulator's through the two discs' links (outside CI; output in build/port/linux32/replay/SESSION)
+	@$(PORT_TOOLS) port-replay --session="$(SESSION)"
+
 .PHONY: scenario
 scenario: DOCKER_VOLUMES = --volume "$(abspath $(SAVES)):/saves:ro"
 scenario: ## Run tools/scenarios/NAME.lua in PCSX-Redux on the original and the Developer's Cut disc, after make build EDITION=dc (PCSX_REDUX=path; SAVES=dir holds its memory card save, default ~/fft-saves; CACHE=0 runs its setup again; logs, screenshots and cached situations in build/scenarios)

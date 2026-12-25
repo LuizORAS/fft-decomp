@@ -37,6 +37,10 @@ void world_formation_run_screen(s32 tutorial, s32 unused) {
     s32 i;
     u8 last_menu;
 
+#ifdef PORT
+    /* The port starts from what $s3 holds there on the PS1, the unit grid's 0 (QUIRKS.md). */
+    last_menu = WORLD_FORMATION_MENU_UNIT_GRID;
+#endif
     g_world_ot_length = 0x40;
     g_world_gfx_textured_quad_capacity = 0x1F4;
     g_world_gfx_gradient_quad_capacity = 0x5A;

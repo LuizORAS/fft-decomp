@@ -14,10 +14,15 @@ func TestAssemblyFunctionValidation(t *testing.T) {
 		"\t.set\tnoreorder\n\t.text\n\t.globl\tbattle_switch\nbattle_switch:\n" +
 		"\tlui\t$t0, %hi(g_battle_value)\n\tlui\t$t1, 0x8000 # the sign bit\n\tjr\t$ra\n\tnop\n"
 	quirks := "# Quirks\n\n## " + quirksAssemblySection + "\n\nIntro.\n\n- `battle_switch`: test.\n"
+	fixed := strings.Replace(quirks, "`: test.", "`: test.\n  Fixed under `PORT`: the same in C.", 1)
+	editions := "options:\n  - {name: PORT, why: \"a native program\"}\neditions:\n  - {name: port, title: \"The Port\", options: [PORT]}\n"
 	for _, test := range []struct {
-		name, row, path, source, quirks, regions, want string
+		name, row, path, source, twin, quirks, regions, want string
 	}{
 		{name: "valid outside main", row: row, source: source, quirks: quirks},
+		{name: "with its C twin", row: row, source: source, twin: "src/battle/battle_switch.c", quirks: fixed},
+		{name: "twin not marked", row: row, source: source, twin: "src/battle/battle_switch.c", quirks: quirks, want: "has its C twin, src/battle/battle_switch.c, but its QUIRKS.md entry does not say"},
+		{name: "twin elsewhere", row: row, source: source, twin: "src/main/battle_switch.c", quirks: fixed, want: "orphan source src/main/battle_switch.c"},
 		{name: "code with no source", row: row, source: source, quirks: quirks, regions: "\nregions:\n  - {addr: 0x80067020, end: 0x80067030, kind: handwritten, why: \"test\"}\n", want: "is handwritten code with no source"},
 		{name: "blank reason", row: strings.Replace(row, `asm: "Test ABI boundary"`, `asm: " "`, 1), source: source, quirks: quirks, want: "asm needs the reason"},
 		{name: "c source", row: strings.Replace(row, `, asm: "Test ABI boundary"`, `, source: src/battle/battle_switch.s`, 1), source: source, quirks: quirks, want: "requires a .c source"},
@@ -40,6 +45,12 @@ func TestAssemblyFunctionValidation(t *testing.T) {
 				"src/battle/" + path: test.source,
 				"QUIRKS.md":          test.quirks,
 				"target/battle.yaml": strings.Replace(testBattleYAML, "\ndata:", test.row+"\ndata:", 1) + test.regions,
+			}
+			if test.twin != "" {
+				files[test.twin] = "void battle_switch(void) {}\n"
+			}
+			if strings.Contains(test.quirks, "Fixed under") {
+				files[editionsPath] = editions
 			}
 			for name, text := range files {
 				if err := os.WriteFile(filepath.Join(p.root, filepath.FromSlash(name)), []byte(text), 0o644); err != nil {

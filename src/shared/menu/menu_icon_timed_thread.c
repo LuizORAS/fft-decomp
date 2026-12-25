@@ -27,6 +27,10 @@ void menu_icon_timed_thread(void) {
     s32 pad;
     s32 unset;
 
+#ifdef PORT
+    /* The port takes 0, one of the values the slot's previous thread leaves in $s6 on the PS1 (QUIRKS.md). */
+    unset = 0;
+#endif
     hold = 0;
     if (g_battle_text_message_duration_frames >= 0x100) {
         hold = 1;

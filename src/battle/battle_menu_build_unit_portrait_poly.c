@@ -3,6 +3,9 @@
 #include "fft/battle_menu.h"
 #include "fft/battle_unit.h"
 #include "psx/types.h"
+#ifdef PORT
+#    include "fft/port.h"
+#endif
 
 /*
  * Set the texture page, CLUT and UVs of a unit's portrait quad.
@@ -16,7 +19,15 @@ void battle_menu_build_unit_portrait_poly(POLY_FT4* poly, u32 battle_id) {
     s32 runtime_id;
     u8 v;
 
-    if (battle_unit_get_stats_from_battle_id(battle_id)->unit_id == g_main_special_portrait_unit_id) {
+#ifdef PORT
+    /* A speaker who is not on the field reads the RAM's start, as on the PS1 (QUIRKS.md). */
+    const battle_stats_t* stats = port_ram_if_null(battle_unit_get_stats_from_battle_id(battle_id));
+
+    if (stats->unit_id == g_main_special_portrait_unit_id)
+#else
+    if (battle_unit_get_stats_from_battle_id(battle_id)->unit_id == g_main_special_portrait_unit_id)
+#endif
+    {
         setUV4(poly, 0xe0, 0xcf, 0xff, 0xcf, 0xe0, 0xff, 0xff, 0xff);
         poly->tpage = GetTPage(0, 0, 0x380, 0x100);
         poly->clut = GetClut(0x40, 0x1fe);

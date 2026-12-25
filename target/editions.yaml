@@ -3,7 +3,9 @@
 options:
   - {name: FIX_BUGS, why: "fixes a retail bug QUIRKS.md records"}
   - {name: IMPROVEMENTS, why: "an improvement or restored content; an edition keeps it always on"}
-  - {name: NON_MATCHING, why: "the same behavior written as clearer or portable code"}
+  - {name: NON_MATCHING, why: "the same behavior written as clearer code"}
+  - {name: PORT, why: "runs the game natively on another machine; only the port edition builds it, so it never reaches a PS1 disc"}
 
 editions:
   - {name: dc, title: "Developer's Cut", options: [FIX_BUGS, IMPROVEMENTS, NON_MATCHING]}
+  - {name: port, title: "Enhanced Edition", options: [FIX_BUGS, IMPROVEMENTS, NON_MATCHING, PORT]}

@@ -162,6 +162,13 @@ s32 effect_update_textured_quad_grid_2x2(s32 record_index, s32 callback_slot, s3
         break;
     case EFFECT_CALLBACK_PHASE_DESTROY:
         work = record->work_slots[callback_slot];
+#ifdef PORT
+        /* A callback that never built its work block has nothing to destroy (QUIRKS.md). */
+        if (work == 0) {
+            record->callback_phase[callback_slot] = EFFECT_CALLBACK_PHASE_IDLE;
+            break;
+        }
+#endif
         if (work->destroy_latched == 0) {
             work->destroy_latched = 1;
         } else {

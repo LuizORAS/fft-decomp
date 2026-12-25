@@ -191,6 +191,14 @@ void callback(void);
 s32 init_ring_status(u32 first_sector, u32 sector_count);
 void mem2mem(u32* destination, u32* source, u32 words, s32 unused_frame_complete);
 
+#ifdef PORT
+/* PSY-Z's DMA controller, which the stream's port forms ask: a channel's register (offset 2: its control, whose
+ * bit 24 is set while a transfer runs), and the end of a transfer the port made through CdGetSector, whose
+ * DMACallback then runs as an interrupt. */
+unsigned long Psyz_DmaRead(unsigned int channel, unsigned int offset);
+void Psyz_DmaComplete(unsigned int channel);
+#endif
+
 /* Original data pointers (typed volatile at hardware register accesses). */
 extern volatile u8* g_psyq_cd_index_status_register;
 extern volatile u8* g_psyq_cd_command_response_register;

@@ -5,6 +5,15 @@
  * The target performs the first byte copy before testing the decremented
  * count, so callers must provide a positive byte count. */
 void mem_copy_bytes_nonempty(void* destination, const void* source, s32 count) {
+/* The port copies in C (QUIRKS.md). */
+#ifdef PORT
+    u8* to = destination;
+    const u8* from = source;
+
+    do {
+        *to++ = *from++;
+    } while (--count != 0);
+#else
     /* Pin: unpinned, GCC copies the byte through $v0 instead of $a3. */
     register u8 value __asm__("$7");
     u8* destination_bytes = destination;
@@ -19,4 +28,5 @@ void mem_copy_bytes_nonempty(void* destination, const void* source, s32 count) {
         __asm__ volatile("addi %0,%0,1" : "=r"(source_bytes) : "0"(source_bytes));
         __asm__ volatile("addi %0,%0,-1" : "=r"(count) : "0"(count));
     } while (count);
+#endif
 }

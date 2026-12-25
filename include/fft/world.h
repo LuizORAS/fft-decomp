@@ -2949,6 +2949,7 @@ void world_script_march_units(const event_march_parameters_t* parameters);
 s32 world_script_run_event_frame(u32* ot, u32 buttons);
 void world_script_set_event_speed(s32 speed);
 void world_script_set_current_otag_entry_and_update_input(u32* ot, s32 buttons);
+void world_script_update_event_input_state(void);
 void world_script_set_vsync_mode_and_event_speed(s32 value);
 void world_script_sprite_move_thread(void);
 void world_script_sprite_move_beta_thread(void);

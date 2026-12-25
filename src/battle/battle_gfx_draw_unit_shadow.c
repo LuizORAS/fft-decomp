@@ -3,6 +3,9 @@
 #include "fft/battle_map.h"
 #include "psx/libgpu.h"
 #include "psx/types.h"
+#ifdef PORT
+#    include "fft/port.h"
+#endif
 
 /* Queue a unit's ground shadow quad.
  *
@@ -56,6 +59,10 @@ void battle_gfx_draw_unit_shadow(battle_unit_t* unit, u32* ot) {
     prim->code |= 2;
     tile = battle_map_get_tile_data_pointer(
         (unit->world_coords.vx / BATTLE_MAP_TILE_SIZE), (unit->world_coords.vz / BATTLE_MAP_TILE_SIZE), unit->map_z);
+#ifdef PORT
+    /* An off-map point has no tile: the RAM's start stands for it, as on the PS1 (QUIRKS.md). */
+    tile = port_ram_if_null(tile);
+#endif
     if (tile->depth_half_height.depth && -(tile->height + tile->depth_half_height.depth) * 12 < unit->world_coords.vy) {
         unit->shadow_counter += g_main_system_vsync_interval;
         frame = unit->shadow_counter;
@@ -105,6 +112,10 @@ void battle_gfx_draw_unit_shadow(battle_unit_t* unit, u32* ot) {
     } else {
         tile = battle_map_get_tile_data_pointer(
             (position.vx / BATTLE_MAP_TILE_SIZE), (position.vz / BATTLE_MAP_TILE_SIZE), unit->map_z);
+#ifdef PORT
+        /* An off-map point has no tile: the RAM's start stands for it, as on the PS1 (QUIRKS.md). */
+        tile = port_ram_if_null(tile);
+#endif
         position.vy -= tile->depth_half_height.depth * 12;
         if (unit->step_phase != BATTLE_MOVE_STEP_PHASE_NONE) {
             if (tile->surface.depth_bias) {
