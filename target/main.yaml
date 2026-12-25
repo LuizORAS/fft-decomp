@@ -1409,7 +1409,6 @@ data:
   - {addr: 0x800596e0, name: g_main_item_quantities}
   - {addr: 0x800597e0, name: g_main_card_save_slot_playtimes}
   - {addr: 0x80059810, name: g_main_sound_novel_saved_flags}
-  - {addr: 0x8005a884, name: main_item_get_data_pointer_no_argument}
   - {addr: 0x8005e90c, name: g_main_unit_generation_base_data}
   - {addr: 0x8005e93c, name: g_main_unit_generation_raw_stat_variance}
   - {addr: 0x8005e950, name: g_main_terrain_tile_info_pairs}

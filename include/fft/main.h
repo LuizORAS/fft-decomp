@@ -1313,9 +1313,4 @@ void card_io_consume_hardware_events(void);
 s32 card_io_poll_bios_event_result(void);
 s32 card_io_poll_hardware_event_result(void);
 
-/* declarations only build-2 has (merge dry run) */
-/* Second link name of main_item_get_data_pointer with no parameter: battle_gfx_set_thrown_item_graphic_palette
- * calls it with the item id still in $a0 (QUIRKS.md). */
-u8* main_item_get_data_pointer_no_argument(void);
-
 #endif

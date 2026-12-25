@@ -1702,16 +1702,18 @@ through headers.
 ## Pointers held in 32-bit integers
 
 The PS1's pointers and `s32` are both 32 bits wide, so some code passes or
-computes addresses as integers. A 64-bit build must give these pointer types.
+computes addresses as integers. The port is a 32-bit program, where the two are
+as wide as each other too, so this code works there as it is. A 64-bit build
+must give these pointer types, or keep the addresses below 4 GiB and widen them
+without a sign (an `s32` that holds a RAM address is negative).
 
 - The thread parameters (`thread_t.function_parameter_1`..`_4`, and the
   `*_thread_get_current_parameter_*` getters) are `s32` but often carry record
   pointers, e.g. into `battle_script_run_sprite_move` and
   `world_menu_confirm_action_silently`.
 - Matching spellings compute addresses through `(u32)` casts, e.g.
-  `script_get_variable_word_pointer_from_id` (offsets from
-  `g_script_variables`) and `battle_ai_is_ability_known` (the
-  learned-ability row).
+  `battle_ability_find_learn_on_hit_unit` (the learned-ability row) and
+  `battle_ai_build_targeted_movement` (a level's row of the AI's tables).
 
 ## Names that share an address
 
@@ -1719,11 +1721,15 @@ Some memory has two names: a record and a name for its first field or element,
 one table read in two shapes, a second name the matching spelling needs to
 reload or store again, an overlay's own name for a word another module owns, or
 a second link name of one function. The PS1 build links every name to its
-address, so the names share the bytes; a native build gives each name its own
-storage, so each group below must become one object there (one name, a field or
-a union). Labels that hold no storage of their own are left out: the startup's
-constructor and destructor tables and counts, and a patch template's end label,
-which is the next function's address.
+address, so the names share the bytes; a native build that gave each name its
+own storage would part them. The groups below are examples, not every one:
+where a shared source keeps one module's name for a place another module names
+too, the place has both (`g_battle_menu_help_open` and
+`g_world_menu_help_open` in WORLD), and many records have separate names for
+fields inside them (`g_battle_effect_target_tile` in
+`g_battle_effect_coord_data`). Labels that hold no storage of their own are
+left out: the startup's constructor and destructor tables and counts, and a
+patch template's end label, which is the next function's address.
 
 - A record and a name for its first field or element: `g_menu_text_state` and
   `g_script_variables` (its `script_variables` pointer, in BATTLE and WORLD),
@@ -1762,11 +1768,16 @@ which is the next function's address.
   `option_entrypoint` clears, is `g_menu_hide_numeric_values`, and
   `g_option_menu_transition_timer` (`s16`) is `g_battle_menu_transition_state`
   (`u16`).
-- Second link names of one function: `psyq_api_memcpy` is `memcpy` (it keeps
-  LIBAPI's call where `memcpy` would expand inline) and
-  `main_item_get_data_pointer_no_argument` is `main_item_get_data_pointer`,
-  which `battle_gfx_set_thrown_item_graphic_palette` calls with no argument; a
-  native build defines each as the other.
+- A second link name of one function: `psyq_api_memcpy` is `memcpy` (it keeps
+  LIBAPI's call where `memcpy` would expand inline).
+
+Fixed under `PORT`: the link gives each name its PS1 address, so the names of a
+group are one memory there too, and only LIBGPU sources that PSY-Z replaces
+call `psyq_api_memcpy`. GCC still takes two globals for separate memory, so in
+a function that uses two names of one place it may move a load through one name
+across a store through the other. GCC 12's code for the port does not do so in
+any function whose declarations show two names of one place (an array declared
+without its size can hide one); another compiler's needs the same check.
 
 ## Hand-written assembly
 
