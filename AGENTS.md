@@ -530,7 +530,9 @@ with both discs byte-identical. The PS1 commands refuse the port edition;
   the replay checks), each loop running every pass its source asks for,
   past the end of an array a type declares (`-fno-aggressive-loop-optimizations`,
   a pass GCC 2.6.3 lacked: a record of the game's that ends in a `[1]` array
-  holds more),
+  holds more), each local the source leaves unset starting at 0, the same on
+  every machine (`-ftrivial-auto-var-init=zero`; where the code uses the
+  register or stack word the PS1 has there, it sets that value under `PORT`),
   and on Windows GCC's bit-field layout
   (`-mno-ms-bitfields`), which the size asserts check.
   The Psy-Q libraries' interface comes from PSY-Z, which gives the

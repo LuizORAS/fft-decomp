@@ -27,6 +27,10 @@ s32 world_formation_run_set_ability_menu(void) {
     s16 selected;
     s32 busy;
 
+#ifdef PORT
+    /* With an empty list the port has what $s2 holds there on the PS1, the formation screen's tutorial (QUIRKS.md). */
+    cursor = g_world_tutorial_id;
+#endif
     if (g_world_set_ability_unit_index != g_world_formation_selected_unit_index) {
         g_world_set_ability_initialized = 0;
         g_world_set_ability_unit_index = (u8)g_world_formation_selected_unit_index;

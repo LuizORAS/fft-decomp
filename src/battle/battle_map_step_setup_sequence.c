@@ -27,9 +27,14 @@ s32 battle_map_step_setup_sequence(s32 map_id, s32 step, s32 deployment_running)
 
     switch (step) {
     case 0:
+#ifdef PORT
+        /* The port passes map_id, which $a0 still holds on the PS1 (QUIRKS.md). */
+        main_sound_stop_sfx(map_id);
+#else
         /* Called with no argument: the callee receives map_id, still in $a0
          * (passing it explicitly changes the register allocation). */
         ((void (*)(void))main_sound_stop_sfx)();
+#endif
         battle_camera_init_defaults();
         battle_map_init_palette_state();
         if (g_main_system_frontend_world_result == 1) {
@@ -112,10 +117,19 @@ s32 battle_map_step_setup_sequence(s32 map_id, s32 step, s32 deployment_running)
     case 11:
         if (g_main_system_frontend_world_result == 1
             || script_get_variable(EVENT_SCRIPT_VAR_WORLD_DEBUG_BATTLE_STYLE) != 0) {
+#ifdef PORT
+            /* The port passes the number the unload leaves in $a0 on the PS1, the first cell of the music's block in
+             * the SMD heap (QUIRKS.md). */
+            suzuki_smd_header_t* smd = g_main_sound_music.slots.smd[g_main_sound_music.state.current_slot - 1];
+
+            main_sound_unload_current_scenario_music();
+            main_sound_stop_sfx(smd != 0 ? ((u32)smd - (u32)g_main_heap_smd_base) >> MAIN_HEAP_PAGE_SHIFT : 0);
+#else
             main_sound_unload_current_scenario_music();
             /* Called with no argument: the sound id is whatever
              * main_sound_unload_current_scenario_music left in $a0. */
             ((void (*)(void))main_sound_stop_sfx)();
+#endif
             main_sound_set_current_music_track(g_battle_random_battle_music_tracks[rand() / 0x2000]);
         }
         step++;

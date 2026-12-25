@@ -32,7 +32,10 @@ add_subdirectory(${FFT_ROOT}/external/psyz/psyz psyz)
 # through a null pointer reads the kernel area, which memory.c gives it)
 # and, on Windows, GCC's bit-field layout, which the size asserts check. Each
 # call returns to its caller, as GCC 2.6.3 made no sibling calls: the return
-# address names the function that calls (the replay's check, replay.c). Each
+# address names the function that calls (the replay's check, replay.c). A
+# local the source leaves unset starts at 0, the same on every machine, where
+# the PS1 has what its register or stack word last held: code that uses one
+# sets the PS1's value under PORT (QUIRKS.md). Each
 # division gives the R3000's result (divide.h). A call to an undeclared
 # function fails, as make decl-check fails on one in the code the PS1 builds.
 # Each global is its PS1 address, a constant in the instruction, so the code
@@ -44,7 +47,7 @@ function(fft_port_game target)
     target_compile_options(${target} PRIVATE
         -undef -nostdinc -funsigned-char -fwrapv -fno-strict-aliasing -fcommon
         -fno-delete-null-pointer-checks -fno-isolate-erroneous-paths-dereference -fno-optimize-sibling-calls
-        -fno-aggressive-loop-optimizations
+        -fno-aggressive-loop-optimizations -ftrivial-auto-var-init=zero
         -include ${CMAKE_CURRENT_SOURCE_DIR}/divide.h
         -Werror=implicit-function-declaration)
     if(WIN32)
