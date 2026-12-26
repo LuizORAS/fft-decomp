@@ -67,14 +67,33 @@ func TestPortSourcesAndEditions(t *testing.T) {
 			t.Fatalf("edition %q is no port edition", name)
 		}
 	}
-	cmake := string(portSourcesCMake(config.portEdition("port"), []string{"src/battle/battle_a.c", "src/world/world_b.c"}, nil))
+	cmake := string(portSourcesCMake(config.portEdition("port"), []string{"src/battle/battle_a.c", "src/world/world_b.c"},
+		[]string{"src/world/world_b.c"}, nil))
 	want := "# Written by make build EDITION=port from target/.\n" +
 		"set(FFT_PORT_OPTIONS FIX_BUGS PORT)\n" +
 		"set(FFT_PORT_LOADER_TABLE ${CMAKE_CURRENT_LIST_DIR}/loader_table.c)\n" +
 		"set(FFT_PORT_SOURCES\n    src/battle/battle_a.c\n    src/world/world_b.c)\n" +
+		"set(FFT_PORT_CHANGED_SOURCES\n    src/world/world_b.c)\n" +
 		"set(FFT_PORT_PENDING)\n"
 	if cmake != want {
 		t.Fatalf("sources.cmake:\n%s", cmake)
+	}
+}
+
+func TestPortChangedSourcesAreThoseOfTheRowsAnOptionChanges(t *testing.T) {
+	config := portTestConfig()
+	sources := config.portSources()
+	if changed := config.portChangedSources(sources); len(changed) != 0 {
+		t.Fatalf("no row changes: %q", changed)
+	}
+	config.byID["world"].function("world_shared").Change = []string{"FIX_BUGS"}
+	config.byID["battle"].function("battle_a").Change = []string{"FIX_BUGS"}
+	got := strings.Join(config.portChangedSources(sources), " ")
+	if want := "src/battle/battle_a.c src/shared/s/shared.c"; got != want || len(sources) != 4 {
+		t.Fatalf("changed sources: %s of %q", got, sources)
+	}
+	if pending := config.portChangedSources([]string{"src/world/world_b.c"}); len(pending) != 0 {
+		t.Fatalf("a source the port does not compile: %q", pending)
 	}
 }
 

@@ -186,8 +186,12 @@ func portRunsHere(target string) bool {
 }
 
 // portGameObjects is where CMake writes the objects of the game's code, the
-// target fft's.
-const portGameObjects = "CMakeFiles/fft.dir/"
+// target fft's, and portOriginalObjects those of the sources an option
+// changes as the original game has them, the target fft_original's.
+const (
+	portGameObjects     = "CMakeFiles/fft.dir/"
+	portOriginalObjects = "CMakeFiles/fft_original.dir/"
+)
 
 // testPortMemory writes the forms of memory access in the game's objects of
 // dir, in which no division may be the CPU's own (portCPUDivisions), builds
@@ -203,7 +207,7 @@ func (p project) testPortMemory(dir, target string, jobs int) error {
 	}
 	var objects []string
 	for object := range objectSources {
-		if strings.HasPrefix(object, portGameObjects) {
+		if strings.HasPrefix(object, portGameObjects) || strings.HasPrefix(object, portOriginalObjects) {
 			objects = append(objects, filepath.Join(dir, object))
 		}
 	}

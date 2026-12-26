@@ -33,7 +33,8 @@ typedef struct port_loader_summary {
  * while the port has no body for it. */
 uint32_t port_loader_native(int row);
 
-int port_loader_start(const char* bin, FILE* report);
+/* Opens the disc at bin and loads MAIN; with original set, no data edit is applied. */
+int port_loader_start(const char* bin, int original, FILE* report);
 /* Writes the words Sony's BIOS leaves at the RAM's start, which the game reads through null pointers. */
 void port_loader_set_bios_words(void);
 const port_loader_summary_t* port_loader_summary(void);

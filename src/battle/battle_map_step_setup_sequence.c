@@ -118,12 +118,13 @@ s32 battle_map_step_setup_sequence(s32 map_id, s32 step, s32 deployment_running)
         if (g_main_system_frontend_world_result == 1
             || script_get_variable(EVENT_SCRIPT_VAR_WORLD_DEBUG_BATTLE_STYLE) != 0) {
 #ifdef PORT
-            /* The port passes the number the unload leaves in $a0 on the PS1, the first cell of the music's block in
-             * the SMD heap (QUIRKS.md). */
-            suzuki_smd_header_t* smd = g_main_sound_music.slots.smd[g_main_sound_music.state.current_slot - 1];
+            /* The port passes the number the unload leaves in $a0 on the PS1: the first cell of the music's block in
+             * the SMD heap, or the current slot times 4 when it holds no music (QUIRKS.md). */
+            s32 slot = g_main_sound_music.state.current_slot;
+            suzuki_smd_header_t* smd = g_main_sound_music.slots.smd[slot - 1];
 
             main_sound_unload_current_scenario_music();
-            main_sound_stop_sfx(smd != 0 ? ((u32)smd - (u32)g_main_heap_smd_base) >> MAIN_HEAP_PAGE_SHIFT : 0);
+            main_sound_stop_sfx(smd != 0 ? ((u32)smd - (u32)g_main_heap_smd_base) >> MAIN_HEAP_PAGE_SHIFT : slot * 4);
 #else
             main_sound_unload_current_scenario_music();
             /* Called with no argument: the sound id is whatever

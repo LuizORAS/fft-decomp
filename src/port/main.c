@@ -8,11 +8,14 @@
  *
  *   fft_port [--stop-at-main | --stop-at FUNCTION] [--frames N] [--tap BUTTONS | --step STEP...]
  *            [--battle-wait | --battle-auto] [--battle-deploy] [--world-formation] [--battle-effect ID]
- *            [--shot FILE] [--shots DIR] [--card1 FILE] [--card2 FILE] [BIN]
- *   fft_port --replay DIR [--battle-effect ID] [--shot FILE] [--card1 FILE] [--card2 FILE] [BIN]
+ *            [--shot FILE] [--shots DIR] [--card1 FILE] [--card2 FILE] [--original] [BIN]
+ *   fft_port --replay DIR [--battle-effect ID] [--shot FILE] [--card1 FILE] [--card2 FILE] [--original] [BIN]
  *
  * BIN is scus-94221.bin in the current directory when not given; the game
  * reads its sectors through PSY-Z's CD, which asks the loader for them. With
+ * --original the game is the original disc's, without the Developer's Cut's
+ * changes: each function they change runs in its original version
+ * (changes.h) and the loader leaves their data edits out. With
  * --stop-at-main the program stops on the game's main thread where it would
  * call the game's main: a run over a disc whose data are not the game's (the
  * loader test's synthetic disc) goes on past it as those data lead, which
@@ -45,6 +48,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "changes.h"
 #include "fft/port.h"
 #include "loader.h"
 #include "memory.h"
@@ -74,8 +78,8 @@ static int usage(const char* program) {
     fprintf(stderr,
         "usage: %s [--stop-at-main | --stop-at FUNCTION] [--frames N] [--tap BUTTONS | --step STEP...]\n"
         "  [--battle-wait | --battle-auto] [--battle-deploy] [--world-formation] [--battle-effect ID]\n"
-        "  [--shot FILE] [--shots DIR] [--card1 FILE] [--card2 FILE] [BIN]\n"
-        "       %s --replay DIR [--battle-effect ID] [--shot FILE] [--card1 FILE] [--card2 FILE] [BIN]\n",
+        "  [--shot FILE] [--shots DIR] [--card1 FILE] [--card2 FILE] [--original] [BIN]\n"
+        "       %s --replay DIR [--battle-effect ID] [--shot FILE] [--card1 FILE] [--card2 FILE] [--original] [BIN]\n",
         program, program);
     return 2;
 }
@@ -88,7 +92,7 @@ int main(int argc, char** argv) {
     const char* cards[2] = { NULL, NULL };
     const char* bin = "scus-94221.bin";
     const char* replay = NULL;
-    int step_count = 0, battle_wait = 0, battle_auto = 0, battle_deploy = 0, world_formation = 0, i;
+    int step_count = 0, battle_wait = 0, battle_auto = 0, battle_deploy = 0, world_formation = 0, original = 0, i;
     unsigned long frames = 0;
     int arg, have_bin = 0;
     for (arg = 1; arg < argc; arg++) {
@@ -126,6 +130,8 @@ int main(int argc, char** argv) {
         } else if ((strcmp(argv[arg], "--card1") == 0 || strcmp(argv[arg], "--card2") == 0) && arg + 1 < argc) {
             cards[argv[arg][6] - '1'] = argv[arg + 1];
             arg++;
+        } else if (strcmp(argv[arg], "--original") == 0) {
+            original = 1;
         } else if (argv[arg][0] != '-' && !have_bin) {
             bin = argv[arg];
             have_bin = 1;
@@ -142,7 +148,8 @@ int main(int argc, char** argv) {
         return 2;
     }
     port_memory_add_game_code(port_game_code_start, port_game_code_end);
-    if (port_loader_start(bin, stderr) != 0) {
+    port_changes_set_all(original);
+    if (port_loader_start(bin, original, stderr) != 0) {
         return 2;
     }
     /* The trace comes from the emulator's OpenBIOS, which leaves 0 there. */

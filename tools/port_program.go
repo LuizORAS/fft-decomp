@@ -67,6 +67,13 @@ func (p project) portSmokeDir(config *projectConfig, port *buildEdition) string 
 	return ""
 }
 
+// portOriginalTitleReference is the emulator's picture of the title screen's
+// menu on the original disc, in the directory of make smoke without an
+// edition.
+func (p project) portOriginalTitleReference() string {
+	return filepath.Join(p.root, "build", "smoke", filepath.FromSlash(portTitleShot))
+}
+
 // portTitleReference is the emulator's picture of the title screen's menu
 // (portSmokeDir's); "" when there is none.
 func (p project) portTitleReference(config *projectConfig, port *buildEdition) string {
@@ -149,8 +156,8 @@ func (p project) checkPortProgram(dir, target string, link *portLink) error {
 		sort.Strings(problems)
 		return fmt.Errorf("port %s: %s: the game's code is not apart:\n  %s", target, p.relative(path), strings.Join(problems, "\n  "))
 	}
-	fmt.Printf("port %s: the program %s: the %d functions of the game between its marks (0x%08x-0x%08x); %s\n",
-		target, p.relative(path), len(link.functions), start, end, guards)
+	fmt.Printf("port %s: the program %s: the game's %d function copies and %d jumps between its marks (0x%08x-0x%08x); %s\n",
+		target, p.relative(path), link.copies, len(link.changes), start, end, guards)
 	return nil
 }
 
@@ -255,12 +262,14 @@ func readPEPortProgram(path string) (map[string]uint32, string, error) {
 // not the game's, where it must stop at the game's main (--stop-at-main), and
 // over the player's disc (scus-94221.bin at the repository's root) when it is
 // there, where it must reach the game's main and then the title screen's
-// menu (portTitleFunction), where it stops, once through the opening movie
-// and once tapping Start. Each stop is status 4, and is the last of the
+// menu (portTitleFunction), where it stops, once through the opening movie,
+// once tapping Start and once as the original game (--original), tapping
+// Start. Each stop is status 4, and is the last of the
 // port's lines. At each stop on the title's menu the program writes the
-// picture the TV shows (--shot, title.png and title-start.png in dir), which
-// must equal reference, the emulator's, pixel for pixel when it is there.
-func (p project) testPortProgram(dir, target, reference string) error {
+// picture the TV shows (--shot, title.png, title-start.png and
+// title-original.png in dir), which must equal the emulator's, reference or
+// for the original game's original, pixel for pixel when it is there.
+func (p project) testPortProgram(dir, target, reference, original string) error {
 	program := filepath.Join(dir, portProgramName)
 	if !portRunsHere(target) {
 		fmt.Printf("port %s: the program built (%s.exe), to run on its system\n", target, p.relative(program))
@@ -268,10 +277,10 @@ func (p project) testPortProgram(dir, target, reference string) error {
 	}
 	// A run's stop is the line that starts with stop and ends with stopEnd.
 	type programRun struct {
-		name, out, reach, stop, stopEnd, shot string
-		args                                  []string
+		name, out, reach, stop, stopEnd, shot, reference string
+		args                                             []string
 	}
-	runs := []programRun{{"the synthetic disc", program + ".synthetic.out", portStopsAtMain, portStopsAtMain, "", "",
+	runs := []programRun{{"the synthetic disc", program + ".synthetic.out", portStopsAtMain, portStopsAtMain, "", "", "",
 		[]string{"--stop-at-main", filepath.Join(dir, "test", "loader_synthetic.bin")}}}
 	bin := filepath.Join(p.root, targetInput)
 	_, binErr := os.Stat(bin)
@@ -282,10 +291,13 @@ func (p project) testPortProgram(dir, target, reference string) error {
 		}
 		stop, stopEnd := "port: the game reaches "+portTitleFunction+" at frame ", ", where --stop-at stops it"
 		shot, startShot := filepath.Join(dir, "title.png"), filepath.Join(dir, "title-start.png")
+		originalShot := filepath.Join(dir, "title-original.png")
 		runs = append(runs,
-			programRun{targetInput, program + ".out", portGameStarts, stop, stopEnd, shot, title(shot)},
+			programRun{targetInput, program + ".out", portGameStarts, stop, stopEnd, shot, reference, title(shot)},
 			programRun{targetInput + ", tapping Start", program + ".start.out", portGameStarts, stop, stopEnd,
-				startShot, title(startShot, "--tap", "start")})
+				startShot, reference, title(startShot, "--tap", "start")},
+			programRun{targetInput + " as the original game, tapping Start", program + ".original.out", portGameStarts, stop, stopEnd,
+				originalShot, original, title(originalShot, "--original", "--tap", "start")})
 	}
 	_, referenceErr := os.Stat(reference)
 	for _, run := range runs {
@@ -334,14 +346,14 @@ func (p project) testPortProgram(dir, target, reference string) error {
 					p.relative(run.out), err)
 			}
 			then += "; its picture " + p.relative(run.shot)
-			if referenceErr == nil {
-				differ, err := portShotDifference(run.shot, reference)
+			if _, err := os.Stat(run.reference); err == nil {
+				differ, err := portShotDifference(run.shot, run.reference)
 				if err != nil || differ > 0 {
 					if err == nil {
 						err = fmt.Errorf("%d pixels differ", differ)
 					}
 					return fmt.Errorf("port %s: the program's picture %s is not the emulator's %s: %v", target,
-						p.relative(run.shot), p.relative(reference), err)
+						p.relative(run.shot), p.relative(run.reference), err)
 				}
 				then += ", the emulator's pixel for pixel"
 			}

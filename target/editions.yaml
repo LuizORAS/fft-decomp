@@ -2,7 +2,7 @@
 # them. The build without an edition is the original disc, byte for byte.
 options:
   - {name: FIX_BUGS, why: "fixes a retail bug QUIRKS.md records"}
-  - {name: IMPROVEMENTS, why: "an improvement or restored content; an edition keeps it always on"}
+  - {name: IMPROVEMENTS, why: "an improvement or restored content; a PS1 edition keeps it always on"}
   - {name: NON_MATCHING, why: "the same behavior written as clearer code"}
   - {name: PORT, why: "runs the game natively on another machine; only the port edition builds it, so it never reaches a PS1 disc"}
 

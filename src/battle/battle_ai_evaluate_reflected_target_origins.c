@@ -26,6 +26,10 @@ s32 battle_ai_evaluate_reflected_target_origins(void) {
 
     if (g_battle_ai_data_base.resume_pending) {
         /* Resume: the target jumps into the middle of the origin loop. */
+#ifdef PORT
+        /* The port sets what the caller's $s2 holds on the PS1, the AI workspace (QUIRKS.md). */
+        reflector = (battle_stats_t*)ai;
+#endif
 #ifdef FIX_BUGS
         /* The edition reloads the reflector the loop was on (QUIRKS.md). */
         reflector = &g_battle_unit_stats[ai->reflector_unit_index];

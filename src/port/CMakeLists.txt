@@ -8,6 +8,7 @@ project(fft_port C CXX)
 cmake_path(SET FFT_ROOT NORMALIZE "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 include(${FFT_PORT_SOURCES_FILE})
 list(TRANSFORM FFT_PORT_SOURCES PREPEND "${FFT_ROOT}/")
+list(TRANSFORM FFT_PORT_CHANGED_SOURCES PREPEND "${FFT_ROOT}/")
 list(TRANSFORM FFT_PORT_PENDING PREPEND "${FFT_ROOT}/")
 
 # The port opens no window yet (PSY-Z draws in software, main.c): on Linux
@@ -39,11 +40,12 @@ add_subdirectory(${FFT_ROOT}/external/psyz/psyz psyz)
 # division gives the R3000's result (divide.h). A call to an undeclared
 # function fails, as make decl-check fails on one in the code the PS1 builds.
 # Each global is its PS1 address, a constant in the instruction, so the code
-# is not position-independent (on Linux, GCC's default).
+# is not position-independent (on Linux, GCC's default). The options the code
+# compiles with follow the target.
 function(fft_port_game target)
     set_target_properties(${target} PROPERTIES C_STANDARD 90 C_EXTENSIONS ON)
     target_include_directories(${target} PRIVATE ${FFT_ROOT}/include)
-    target_compile_definitions(${target} PRIVATE ${FFT_PORT_OPTIONS})
+    target_compile_definitions(${target} PRIVATE ${ARGN})
     target_compile_options(${target} PRIVATE
         -undef -nostdinc -funsigned-char -fwrapv -fno-strict-aliasing -fcommon
         -fno-delete-null-pointer-checks -fno-isolate-erroneous-paths-dereference -fno-optimize-sibling-calls
@@ -58,13 +60,21 @@ function(fft_port_game target)
 endfunction()
 
 add_library(fft STATIC ${FFT_PORT_SOURCES})
-fft_port_game(fft)
+fft_port_game(fft ${FFT_PORT_OPTIONS})
+
+# The sources an option of the Developer's Cut changes, a second time, as the
+# original game has them: with PORT alone. The program holds both versions
+# and picks one of each function at run time (changes.c).
+if(FFT_PORT_CHANGED_SOURCES)
+    add_library(fft_original STATIC ${FFT_PORT_CHANGED_SOURCES})
+    fft_port_game(fft_original PORT)
+endif()
 
 # The sources target/port.yaml lists, which do not compile yet: make build
 # EDITION=port builds them apart and fails on one that compiles.
 if(FFT_PORT_PENDING)
     add_library(fft_pending OBJECT EXCLUDE_FROM_ALL ${FFT_PORT_PENDING})
-    fft_port_game(fft_pending)
+    fft_port_game(fft_pending ${FFT_PORT_OPTIONS})
 endif()
 
 # The traps and stops make build EDITION=port writes from target/ once the
@@ -72,7 +82,7 @@ endif()
 # never in RAM with it, called or taken by address, and a stop for each
 # function the port has no body for yet.
 add_library(fft_traps OBJECT EXCLUDE_FROM_ALL ${CMAKE_BINARY_DIR}/link/traps.c)
-fft_port_game(fft_traps)
+fft_port_game(fft_traps ${FFT_PORT_OPTIONS})
 
 # The port's platform layer: the PS1's memory (memory.c), the game's threads
 # (threads.c), the reset (reset.c), the R3000's divisions (divide.c), the
@@ -119,7 +129,7 @@ endfunction()
 # shared library, linked so that its debug information's relocations are
 # resolved, with no code.
 add_library(fft_abi_game SHARED EXCLUDE_FROM_ALL ${CMAKE_BINARY_DIR}/abi/game.c)
-fft_port_game(fft_abi_game)
+fft_port_game(fft_abi_game ${FFT_PORT_OPTIONS})
 add_library(fft_abi_psyz SHARED EXCLUDE_FROM_ALL ${CMAKE_BINARY_DIR}/abi/psyz.c)
 target_link_libraries(fft_abi_psyz PRIVATE psyz)
 foreach(probe IN ITEMS fft_abi_game fft_abi_psyz)
@@ -144,7 +154,7 @@ fft_port_program(fft_memory_test)
 # need PSY-Z's GPU, its drive or the console go to the test's recorder
 # (--wrap).
 add_library(fft_twin_operations OBJECT EXCLUDE_FROM_ALL test/gte_operations.c test/divisions.c)
-fft_port_game(fft_twin_operations)
+fft_port_game(fft_twin_operations ${FFT_PORT_OPTIONS})
 add_executable(fft_twin_test EXCLUDE_FROM_ALL test/twin_test.c $<TARGET_OBJECTS:fft_twin_operations>)
 fft_port_platform(fft_twin_test)
 target_include_directories(fft_twin_test PRIVATE ${CMAKE_BINARY_DIR}/test)
@@ -163,14 +173,15 @@ target_link_libraries(fft_loader_test PRIVATE fft_loader fft_platform)
 fft_port_program(fft_loader_test)
 
 # The program: its main (main.c), a run's script (run.c), the replay of an
-# emulator's trace (replay.c), and what make
+# emulator's trace (replay.c), the version of each function an option changes
+# (changes.c), and what make
 # build EDITION=port writes from target/ once the game is compiled: the
 # copies of the game's functions (link/objects.rsp, rewritten whenever a copy
-# is), each row's function and the marks around the game's code
-# (link/native.c), the traps and stops (link/traps.c) and the globals at
+# is), each row's function, the jumps to the versions and the marks around
+# the game's code (link/native.c), the traps and stops (link/traps.c) and the globals at
 # their PS1 addresses (link/globals.ld, a script that adds to the linker's
 # own).
-add_executable(fft_port EXCLUDE_FROM_ALL main.c replay.c run.c ${CMAKE_BINARY_DIR}/link/native.c $<TARGET_OBJECTS:fft_traps>)
+add_executable(fft_port EXCLUDE_FROM_ALL changes.c main.c replay.c run.c ${CMAKE_BINARY_DIR}/link/native.c $<TARGET_OBJECTS:fft_traps>)
 fft_port_platform(fft_port)
 target_link_options(fft_port PRIVATE @${CMAKE_BINARY_DIR}/link/objects.rsp ${CMAKE_BINARY_DIR}/link/globals.ld)
 set_property(TARGET fft_port PROPERTY LINK_DEPENDS ${CMAKE_BINARY_DIR}/link/objects.rsp ${CMAKE_BINARY_DIR}/link/globals.ld)

@@ -279,8 +279,8 @@ port-route: port-image ## Run the native port's program over scus-94221.bin alon
 	@$(PORT_TOOLS) port-route
 
 .PHONY: port-replay
-port-replay: port-image ## After make trace EDITION=dc [SESSION=s] and make build EDITION=port: the linux32 program over scus-94221.bin follows the emulator's trace on PSY-Z's replay clock, each call of the game checked against the trace's and each interrupt where the trace has it, then its RAM at each wait is compared with the emulator's through the two discs' links (outside CI; output in build/port/linux32/replay/SESSION)
-	@$(PORT_TOOLS) port-replay --session="$(SESSION)"
+port-replay: port-image ## After make trace EDITION=dc [SESSION=s] and make build EDITION=port: the linux32 program over scus-94221.bin follows the emulator's trace on PSY-Z's replay clock, each call of the game checked against the trace's and each interrupt where the trace has it, then its RAM at each wait is compared with the emulator's through the two discs' links (outside CI; output in build/port/linux32/replay/SESSION); ORIGINAL=1, after make trace [SESSION=s], runs the program as the original game (--original) over the original disc's trace (output in build/port/linux32/replay/original/SESSION)
+	@$(PORT_TOOLS) port-replay --session="$(SESSION)" $(if $(strip $(ORIGINAL)),--original)
 
 .PHONY: scenario
 scenario: DOCKER_VOLUMES = --volume "$(abspath $(SAVES)):/saves:ro"

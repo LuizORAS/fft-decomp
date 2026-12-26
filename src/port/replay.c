@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "changes.h"
 #include "loader.h"
 #include "loader_table.h"
 #include "memory.h"
@@ -301,11 +302,7 @@ static void __attribute__((noreturn)) part(const event_t* e, const char* format,
     va_list args;
     fprintf(stderr, "port: the replay parts from the trace after wait %u", (unsigned)last_wait);
     if (e) {
-        int length = 0;
-        while (e->text[length] && e->text[length] != '\n') {
-            length++;
-        }
-        fprintf(stderr, ", at line %d (%.*s)", e->line, length, e->text);
+        fprintf(stderr, ", at line %d (%s)", e->line, e->text);
     }
     fprintf(stderr, ": ");
     va_start(args, format);
@@ -593,6 +590,10 @@ static int parse_events(const char* path) {
         int ok = 1;
         unsigned int a = 0, b = 0, caller = 0, bytes = 0;
         int n = 0;
+        /* sscanf measures its whole string first: a line at a time. */
+        if (end) {
+            *end = 0;
+        }
         number++;
         memset(&e, 0, sizeof e);
         e.kind = line[0];
@@ -1125,6 +1126,14 @@ static void* main_row(const char* name) {
     return NULL;
 }
 
+static void add_native(uint32_t native, int row) {
+    if (native) {
+        natives[native_count].native = native;
+        natives[native_count].row = row;
+        native_count++;
+    }
+}
+
 int port_replay_start(const char* dir) {
     char path[1024];
     int row, i, failed = 0;
@@ -1136,14 +1145,14 @@ int port_replay_start(const char* dir) {
     if (parse_events(path) != 0) {
         return -1;
     }
-    natives = malloc(sizeof *natives * (size_t)port_loader_row_count);
+    natives = malloc(sizeof *natives * (size_t)(port_loader_row_count + 2 * port_changed_function_count));
     for (row = 0; row < port_loader_row_count; row++) {
-        uint32_t native = port_loader_native(row);
-        if (native) {
-            natives[native_count].native = native;
-            natives[native_count].row = row;
-            native_count++;
-        }
+        add_native(port_loader_native(row), row);
+    }
+    /* A changed function's code is its versions': the row's own is a jump. */
+    for (i = 0; i < port_changed_function_count; i++) {
+        add_native((uint32_t)(uintptr_t)port_changed_functions[i].changed, port_changed_functions[i].row);
+        add_native((uint32_t)(uintptr_t)port_changed_functions[i].original, port_changed_functions[i].row);
     }
     qsort(natives, (size_t)native_count, sizeof *natives, compare_natives);
     failed |= add_hook(HOOK_VSYNC, "VSync", replay_psyz_VSync);

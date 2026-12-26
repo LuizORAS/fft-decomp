@@ -141,6 +141,7 @@ An entry an edition changes keeps describing the retail code and ends with
   of its `target_position.x`) instead of the reflector's tile. War of the Lions (PSP) reloads
   the reflector.
   Fixed under `FIX_BUGS`: the resume reloads the reflector from `reflector_unit_index`.
+  Fixed under `PORT`: without that change, the resume sets the reflector to what `$s2` holds.
 - `src/battle/battle_ai_evaluate_math_targets.c`: the extra known-ability call
   in the special-ID loop discards its result.
 - `src/battle/battle_formula_apply_ability_element.c`: Oil doubles XA against fire, but every
@@ -203,6 +204,7 @@ An entry an edition changes keeps describing the retail code and ends with
   stands 24 pixels below Quick and Missed. War of the Lions (PSP) draws it at 16,
   48 pixels below them.
   Fixed under `FIX_BUGS`: CT 0 takes -32, the height of Quick and Missed.
+  Fixed under `PORT`: without that change, CT 0 takes -8, what `s8` holds.
 - `src/main/main_unit_calculate_random_equipment.c`: throwing and bomb item
   types index past the four equipment-category bytes into the first innate
   status byte; that adjacent byte controls their eligibility. No job has the two
@@ -972,9 +974,11 @@ written that way.
 - `battle_map_step_setup_sequence` and
   `battle_map_step_init_sequence` call `main_sound_stop_sfx` without its sound
   id: step 0 passes `map_id`, still in `$a0`; step 11 passes what
-  `main_sound_unload_current_scenario_music` left there, the number (0-15) of the
-  first cell the music's block held in the SMD heap, or 0 with no music. Each stops
-  the SYSTEM sound of that number if it is playing.
+  `main_sound_unload_current_scenario_music` left there: the number (0-15) of the
+  first cell the music's block held in the SMD heap, or, when the current slot holds
+  no music, that slot times 4: 0 with no current slot, 4 or 8 when an unload left
+  slot 1 or 2 current (see `main_sound_unload_scenario_mus`). Each stops the SYSTEM
+  sound of that number if it is playing.
   Fixed under `PORT`: both pass that number.
 - `battle_unit_get_world_coords_by_runtime_id` returns NULL for a missing
   unit, but its callers test for -1 and read through it. A teleport-out with
@@ -1001,6 +1005,8 @@ written that way.
   shop's fitting room carries flag bits above the low byte, so sorting the
   list then increments a byte far past the array.
   Fixed under `FIX_BUGS`: it does not count an unpaid shop item.
+  Fixed under `PORT`: without that change, the array has room for every 16-bit id, so
+  the count goes to a byte of its own that nothing reads, not to the PS1's stray byte.
 - `script_resolve_runtime_id`: for the active-turn selector 0x69 with no unit
   holding the turn, it falls back to ENTD units 1 and 2 but tests the finder's
   battle index, not the loop counter, against 3, so a unit found in battle slot 3

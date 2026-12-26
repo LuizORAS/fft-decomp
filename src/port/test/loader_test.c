@@ -577,13 +577,42 @@ static void expect_rows(int module, const uint8_t* image, port_loader_summary_t*
     }
 }
 
+/* Starts the loader over the synthetic disc and compares its counts, each
+ * module and MAIN in RAM with what the test expects. */
+static void check_synthetic(
+    const char* path, const char* report_path, uint8_t** images, const port_loader_summary_t* want, int original) {
+    const char* what = original ? "the synthetic disc as the original game" : "the synthetic disc";
+    FILE* report = fopen(report_path, "w");
+    int index;
+
+    if (report == NULL || port_loader_start(path, original, report) != 0) {
+        fail("the loader refuses %s, %s", what, path);
+    } else if (same_counts(what, want)) {
+        for (index = 0; index < port_loader_module_count; index++) {
+            const port_disc_file_t* file = port_disc_find(port_loader_modules[index].file);
+            if (file == NULL) {
+                fail("%s: %s is missing", what, port_loader_modules[index].file);
+                continue;
+            }
+            compare_file(what, file, images[index]);
+        }
+        compare_main(what, images[port_loader_main], port_loader_modules[port_loader_main].size);
+    }
+    if (report != NULL) {
+        fclose(report);
+    }
+    port_disc_close();
+}
+
+/* The synthetic disc through the loader twice: as the original game, without
+ * the edits, then with them. */
 static void test_synthetic(const char* dir) {
     char path[1024];
     char report_path[1024];
     port_loader_summary_t want;
+    port_loader_summary_t want_original;
     uint32_t* file_lba = calloc((size_t)port_loader_module_count, sizeof(uint32_t));
     uint8_t** images;
-    FILE* report;
     int index;
 
     memset(&want, 0, sizeof(want));
@@ -596,31 +625,21 @@ static void test_synthetic(const char* dir) {
     for (index = 0; index < port_loader_module_count; index++) {
         expect_rows(index, images[index], &want);
         expect_words(index, images[index], port_loader_modules[index].size, &want);
+    }
+    want_original = want;
+    want_original.edits_skipped = 0; /* the loader looks at no edit */
+    check_synthetic(path, report_path, images, &want_original, 1);
+    for (index = 0; index < port_loader_module_count; index++) {
         expect_edits(port_loader_modules[index].file, images[index], port_loader_modules[index].size, &want);
     }
-    report = fopen(report_path, "w");
-    if (report == NULL || port_loader_start(path, report) != 0) {
-        fail("the loader refuses the synthetic disc %s", path);
-    } else if (same_counts("the synthetic disc", &want)) {
-        for (index = 0; index < port_loader_module_count; index++) {
-            const port_disc_file_t* file = port_disc_find(port_loader_modules[index].file);
-            if (file == NULL) {
-                fail("the synthetic disc: %s is missing", port_loader_modules[index].file);
-                continue;
-            }
-            compare_file("the synthetic disc", file, images[index]);
-        }
-        compare_main("the synthetic disc", images[port_loader_main], port_loader_modules[port_loader_main].size);
+    check_synthetic(path, report_path, images, &want, 0);
+    if (failures == 0) {
         printf("loader test: a synthetic disc of the %d modules and one file more: %d files missing, %d added, %d "
                "moved, %d resized; %d function words hold the port's function, %d wait for a body, %d name another, "
                "%d name none\n",
             port_loader_module_count, want.files_missing, want.files_added, want.files_moved, want.files_resized,
             want.words_native, want.words_without_body, want.words_followed, want.words_unknown);
     }
-    if (report != NULL) {
-        fclose(report);
-    }
-    port_disc_close();
     for (index = 0; index < port_loader_module_count; index++) {
         free(images[index]);
     }
@@ -630,13 +649,14 @@ static void test_synthetic(const char* dir) {
 
 /* The player's disc, which must be the original: every module comes out of
  * the loader with the port's functions in its words and the edits in its
- * bytes, as does each file an edit changes. */
-static void test_original(const char* bin) {
+ * bytes, as does each file an edit changes; with original set, without the
+ * edits. */
+static void test_original(const char* bin, int original) {
     port_loader_summary_t want;
     int index;
 
     memset(&want, 0, sizeof(want));
-    if (port_loader_start(bin, stdout) != 0) {
+    if (port_loader_start(bin, original, stdout) != 0) {
         fail("the loader refuses %s", bin);
         return;
     }
@@ -655,7 +675,9 @@ static void test_original(const char* bin) {
             continue;
         }
         expect_words(index, image, file->size, &want);
-        expect_edits(m->file, image, file->size, &want);
+        if (!original) {
+            expect_edits(m->file, image, file->size, &want);
+        }
         compare_file(bin, file, image);
         if (index == port_loader_main) {
             compare_main(bin, image, file->size);
@@ -689,17 +711,22 @@ static void test_original(const char* bin) {
             free(image);
             continue;
         }
-        expect_edits(path, image, file->size, &want);
+        if (!original) {
+            expect_edits(path, image, file->size, &want);
+        }
         compare_file(bin, file, image);
         free(image);
     }
-    if (same_counts(bin, &want) && want.edits_applied != port_loader_edit_count) {
+    if (same_counts(bin, &want) && !original && want.edits_applied != port_loader_edit_count) {
         fail("%s: %d of the %d edits apply", bin, want.edits_applied, port_loader_edit_count);
     }
     if (want.words_unknown || want.words_followed) {
         fail("%s: function words that differ from the original's", bin);
     }
-    if (failures == 0) {
+    if (failures == 0 && original) {
+        printf("loader test: as the original game, each module and each file the edits change has the disc's own "
+               "bytes, save the function words\n");
+    } else if (failures == 0) {
         printf("loader test: %s is the original disc; through the loader each of its %d modules holds the port's "
                "function in %d function words (%d wait for a body), and its files the %d edits\n",
             bin, port_loader_module_count, want.words_native, want.words_without_body, want.edits_applied);
@@ -737,7 +764,7 @@ static void test_refusals(const char* dir) {
     }
     remove(path);
     snprintf(path, sizeof(path), "%s/loader_missing.bin", dir);
-    if (port_loader_start(path, NULL) == 0) {
+    if (port_loader_start(path, 0, NULL) == 0) {
         fail("the loader starts from %s, which is missing", path);
     }
 }
@@ -755,7 +782,8 @@ int main(int argc, char** argv) {
     test_refusals(argv[1]);
     test_synthetic(argv[1]);
     if (argc == 3) {
-        test_original(argv[2]);
+        test_original(argv[2], 0);
+        test_original(argv[2], 1);
     }
     test_bios_words();
     if (failures != 0) {

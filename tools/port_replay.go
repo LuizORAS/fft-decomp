@@ -2,7 +2,8 @@
 // follows a trace of make trace EDITION=dc (the Developer's Cut's disc, which
 // the port's game is) on PSY-Z's replay clock (src/port/replay.c), then its
 // RAM at each wait is compared with the emulator's, through the two discs'
-// links.
+// links. With ORIGINAL=1 the program runs as the original game (--original)
+// and follows a trace of the original disc's, whose link is target/'s.
 package main
 
 import (
@@ -78,19 +79,20 @@ var portReplaySessions = map[string]portReplaySession{
 }
 
 // portReplayCommand is make port-replay: after make trace EDITION=dc
-// SESSION=S and make build EDITION=port, the replay in
-// build/port/linux32/replay/S: the events and names it follows, the
+// SESSION=S (without the edition for the original game) and make build
+// EDITION=port, the replay in build/port/linux32/replay/S (replay/original/S): the events and names it follows, the
 // program's output (replay.out), its RAM (ram.bin), the comparison
 // (compare.txt) and the session's card (memcard1.mcd).
 func (p project) portReplayCommand(args []string) error {
 	flags := flag.NewFlagSet("port-replay", flag.ContinueOnError)
 	name := flags.String("edition", "port", "the edition that builds PORT whose program follows the trace")
 	session := flags.String("session", "orbonne", "the trace's session: "+strings.Join(traceSessions, ", "))
+	original := flags.Bool("original", false, "run the program as the original game, over the original disc's trace")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 || !slices.Contains(traceSessions, *session) {
-		return errors.New("usage: tools port-replay [--edition=E] [--session=" + strings.Join(traceSessions, "|") + "]")
+		return errors.New("usage: tools port-replay [--edition=E] [--session=" + strings.Join(traceSessions, "|") + "] [--original]")
 	}
 	config, err := p.loadProjectConfig()
 	if err != nil {
@@ -116,14 +118,18 @@ func (p project) portReplayCommand(args []string) error {
 	if _, err := os.Stat(bin); err != nil {
 		return fmt.Errorf("the replay runs over %s at the repository's root: %v", targetInput, err)
 	}
-	traces := filepath.Join(p.root, "build", base.Name, "trace")
+	traces, record := filepath.Join(p.root, "build", base.Name, "trace"), "make trace EDITION="+base.Name
+	replay, options := filepath.Join(dir, "replay", *session), []string{}
+	if *original {
+		traces, record = filepath.Join(p.root, "build", "trace"), "make trace"
+		replay, options = filepath.Join(dir, "replay", "original", *session), []string{"--original"}
+	}
 	trace := filepath.Join(traces, *session)
 	for _, file := range []string{filepath.Join(trace, traceEventsName+".gz"), filepath.Join(trace, traceRAMName+".gz"), filepath.Join(traces, "names.tsv")} {
 		if _, err := os.Stat(file); err != nil {
-			return fmt.Errorf("no %s: make trace EDITION=%s SESSION=%s records it", p.relative(file), base.Name, *session)
+			return fmt.Errorf("no %s: %s SESSION=%s records it", p.relative(file), record, *session)
 		}
 	}
-	replay := filepath.Join(dir, "replay", *session)
 	if err := os.RemoveAll(replay); err != nil {
 		return err
 	}
@@ -154,7 +160,7 @@ func (p project) portReplayCommand(args []string) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Minute)
 	started := time.Now()
-	options := []string{"--replay", replay, "--shot", filepath.Join(replay, "end.png")}
+	options = append(options, "--replay", replay, "--shot", filepath.Join(replay, "end.png"))
 	if run.effect != "" {
 		options = append(options, "--battle-effect", run.effect)
 	}
@@ -181,14 +187,15 @@ func (p project) portReplayCommand(args []string) error {
 	}
 	fmt.Printf("port-replay %s: status %d in %s; %s\n", *session, status, time.Since(started).Round(time.Second), last)
 
-	p, err = p.withEdition(config, base.Name)
-	if err != nil {
-		return err
-	}
+	// The original disc is target/'s own link, which needs no edition.
 	p.out = io.Discard
-	p, _, err = p.editionLayouts(config, newSymbolResolver(config))
-	if err != nil {
-		return err
+	if !*original {
+		if p, err = p.withEdition(config, base.Name); err != nil {
+			return err
+		}
+		if p, _, err = p.editionLayouts(config, newSymbolResolver(config)); err != nil {
+			return err
+		}
 	}
 	used, err := portUsedGlobals(filepath.Join(dir, "link", "globals.ld"))
 	if err != nil {

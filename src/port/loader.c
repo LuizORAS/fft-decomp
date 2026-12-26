@@ -527,9 +527,10 @@ void port_loader_set_bios_words(void) {
 }
 
 /* Opens the player's disc at bin, says on report what differs from the
- * original (nothing when report is NULL), plans the port's changes and
- * loads MAIN; says on stderr why it cannot. */
-int port_loader_start(const char* bin, FILE* out) {
+ * original (nothing when report is NULL), plans the port's changes, the data
+ * edits among them unless original is set, and loads MAIN; says on stderr why
+ * it cannot. */
+int port_loader_start(const char* bin, int original, FILE* out) {
     int different;
     int index;
 
@@ -553,7 +554,7 @@ int port_loader_start(const char* bin, FILE* out) {
             return -1;
         }
     }
-    if (plan_edits() != 0) {
+    if (!original && plan_edits() != 0) {
         return -1;
     }
     qsort(patches, (size_t)patch_count, sizeof(*patches), compare_patches);
@@ -571,8 +572,12 @@ int port_loader_start(const char* bin, FILE* out) {
          "another function than the original's",
         port_loader_word_count, summary.words_native, summary.words_without_body, summary.words_unknown,
         summary.words_followed);
-    note("%d data edits of %s: %d applied, %d skipped", port_loader_edit_count, port_loader_options,
-        summary.edits_applied, summary.edits_skipped);
+    if (original) {
+        note("%d data edits of %s: left out", port_loader_edit_count, port_loader_options);
+    } else {
+        note("%d data edits of %s: %d applied, %d skipped", port_loader_edit_count, port_loader_options,
+            summary.edits_applied, summary.edits_skipped);
+    }
     return load_main();
 }
 

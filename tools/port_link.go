@@ -19,6 +19,13 @@
 // two marks, so that the program knows the game's code, and link/native.c
 // gives the loader each row's function; make build links the copies
 // (link/objects.rsp) into the program.
+//
+// A row an option of the Developer's Cut changes gets two copies: its
+// source's object with the edition's options (<name>.changed) and the object
+// of the same source as the original game has it, with PORT alone
+// (<name>.original). Its own name is a jump in link/native.c to the one the
+// program picks at run time (src/port/changes.c), so every caller and every
+// data word that holds the function's address reach the version picked.
 package main
 
 import (
@@ -384,12 +391,23 @@ func readCOFFPortObject(r io.ReaderAt) (*portObject, error) {
 	return object, nil
 }
 
-// portRow is one function row of target/ whose source the port compiles.
+// portRow is one function row of target/ whose source the port compiles, or
+// one of the two versions of a row an option changes: object is what its
+// copy is made from and version what the copy adds to the row's name in the
+// port, nothing for a row no option changes.
 type portRow struct {
-	module *moduleSpec
-	f      *functionSpec
-	source string
+	module  *moduleSpec
+	f       *functionSpec
+	source  string
+	object  string
+	version string
 }
+
+// The versions of a function an option changes.
+const (
+	portChangedVersion  = ".changed"  // with the edition's options
+	portOriginalVersion = ".original" // as the original game has it
+)
 
 // portLink is what bindPort found for one target.
 type portLink struct {
@@ -403,8 +421,17 @@ type portLink struct {
 	runtime   []string
 	twins     []portTwin      // the copies the twin test compares with the PS1's assembly
 	prefix    string          // what the target puts before a C name
-	functions []string        // the copies' functions, by their names in the port
+	functions []string        // the copies' functions and the changed rows' jumps, by their names in the port
+	changes   []portChange    // the rows an option changes, in portLoaderRows' order
 	game      map[string]bool // every name the copies define
+}
+
+// portChange is a function row an option changes: its index in
+// portLoaderRows' order and its name in the port, the jump's, to which each
+// version's copy adds its own ending.
+type portChange struct {
+	row    int
+	native string
 }
 
 // Kinds of calls whose bodies are not in the port yet, each a stop, for the
@@ -515,11 +542,12 @@ func readArchiveSymbols(path, prefix string) (map[string]bool, error) {
 }
 
 // bindPort gives each function row whose source compiled its own copy of the
-// source's object in dir/rows/<module>/<name>.o, with the names bound for
+// source's object in dir/rows/<module>/<name>.o, or two for a row an option
+// changes (<name>.changed.o and <name>.original.o), with the names bound for
 // that row and its code in the game's section, and writes dir/link: the
 // globals at their PS1 addresses (globals.ld), the traps and the stops
-// (traps.c), each row's function and the marks around the game's code
-// (native.c), the copies the program links (objects.rsp), those the twin
+// (traps.c), each row's function, the changed rows' jumps and the marks
+// around the game's code (native.c), the copies the program links (objects.rsp), those the twin
 // test compares (twins.rsp) and what still has no body (report.txt). It fails on a name that nothing binds, on a call
 // bound to a global, on a name two copies define and on one of the game's
 // that PSY-Z or SDL3 defines.
@@ -528,14 +556,19 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 	if err != nil {
 		return nil, err
 	}
-	objects := map[string]string{}
+	objects, originals := map[string]string{}, map[string]string{}
 	for object, source := range objectSources {
-		if !pending[source] && strings.HasSuffix(source, ".c") {
+		if pending[source] || !strings.HasSuffix(source, ".c") {
+			continue
+		}
+		if strings.HasPrefix(object, portOriginalObjects) {
+			originals[source] = filepath.Join(dir, object)
+		} else {
 			objects[source] = filepath.Join(dir, object)
 		}
 	}
 	var rows []portRow
-	served := map[string]int{}
+	served := map[string]int{} // the rows each object gives a copy
 	for _, m := range config.Modules {
 		for index := range m.Functions {
 			f := &m.Functions[index]
@@ -546,22 +579,33 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 			if _, ok := objects[source]; !ok {
 				return nil, fmt.Errorf("%s: no object of %s in %s", m.ID, source, p.relative(dir))
 			}
-			rows = append(rows, portRow{m, f, source})
-			served[source]++
+			served[objects[source]]++
+			if len(f.Change) == 0 {
+				rows = append(rows, portRow{m, f, source, objects[source], ""})
+				continue
+			}
+			if _, ok := originals[source]; !ok {
+				return nil, fmt.Errorf("%s: no object of %s as the original game has it in %s", m.ID, source, p.relative(dir))
+			}
+			served[originals[source]]++
+			rows = append(rows, portRow{m, f, source, objects[source], portChangedVersion},
+				portRow{m, f, source, originals[source], portOriginalVersion})
 		}
 	}
-	needed := map[string]string{}
 	replaces := map[string]bool{} // the sources whose C replaces assembly in the port
 	for _, row := range rows {
-		if _, ok := needed[row.source]; ok {
+		if _, ok := replaces[row.source]; ok {
 			continue
 		}
-		needed[row.source] = objects[row.source]
 		source, err := os.ReadFile(filepath.Join(p.root, row.source))
 		if err != nil {
 			return nil, err
 		}
 		replaces[row.source] = portReplacesAssembly(source)
+	}
+	needed := make([]string, 0, len(served))
+	for object := range served {
+		needed = append(needed, object)
 	}
 	read, err := readPortObjects(needed, jobs)
 	if err != nil {
@@ -569,7 +613,7 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 	}
 	prefix := ""
 	if len(rows) > 0 {
-		prefix = read[rows[0].source].prefix
+		prefix = read[rows[0].object].prefix
 	}
 	psyz, err := readArchiveSymbols(filepath.Join(dir, portPSYZLibrary), prefix)
 	if err != nil {
@@ -588,7 +632,7 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 	var data []portBinding
 	runtime := map[string]bool{}
 	for index, row := range rows {
-		object := read[row.source]
+		object := read[row.object]
 		bindings := map[string]portBinding{}
 		for _, name := range object.used {
 			// A __ name is one the port's compiler emits on its own (mingw's
@@ -620,10 +664,14 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 		if !slices.Contains(object.defined, row.f.sourceSymbol()) {
 			problems = append(problems, fmt.Sprintf("%s does not define %s", row.source, row.f.sourceSymbol()))
 		}
-		if served[row.source] > 1 && len(object.defined) > 1 {
-			problems = append(problems, fmt.Sprintf("%s defines %s besides %s, and serves %d rows", row.source,
+		copies := served[row.object]
+		if row.version != "" {
+			copies *= 2 // the other version's object defines them too
+		}
+		if copies > 1 && len(object.defined) > 1 {
+			problems = append(problems, fmt.Sprintf("%s defines %s besides %s, and gives %d copies", row.source,
 				strings.Join(slices.DeleteFunc(slices.Clone(object.defined), func(s string) bool { return s == row.f.sourceSymbol() }), ", "),
-				row.f.sourceSymbol(), served[row.source]))
+				row.f.sourceSymbol(), copies))
 		}
 		bound[index] = bindings
 	}
@@ -642,18 +690,23 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 	psyqWays := map[string]map[string]bool{}
 	sections := portGameSections(prefix != "")
 	for index, row := range rows {
-		object := read[row.source]
+		object := read[row.object]
 		native := binder.nativeName(row.module.ID, row.f.Name)
-		if native != row.f.Name {
+		if native != row.f.Name && row.version != portOriginalVersion {
 			link.qualified++
 		}
+		native += row.version
+		copied := filepath.Join(dir, "rows", row.module.ID, row.f.Name+row.version+".o")
 		link.functions = append(link.functions, native)
 		twin := -1
 		if row.f.Twin != "" || replaces[row.source] || portCompilesPsyq(row.source) {
+			if row.version != "" {
+				problems = append(problems, fmt.Sprintf("%s holds the port's C of the PS1's assembly and an option changes it: the twin test compares no function in two versions", row.source))
+			}
 			twin = len(link.twins)
-			link.twins = append(link.twins, portTwin{row.module, row.f, native, filepath.Join(dir, "rows", row.module.ID, row.f.Name+".o"), nil})
+			link.twins = append(link.twins, portTwin{row.module, row.f, native, copied, nil})
 		}
-		by := row.module.ID + " " + row.f.Name
+		by := row.module.ID + " " + row.f.Name + strings.ReplaceAll(row.version, ".", ", ")
 		renames := map[string]string{}
 		if symbol := row.f.sourceSymbol(); symbol != native {
 			renames[symbol] = native
@@ -719,8 +772,8 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 			slices.SortFunc(link.twins[twin].calls, func(a, b portCall) int { return cmp.Compare(a.addr, b.addr) })
 		}
 		copies[index] = portObjectCopy{
-			object:   objects[row.source],
-			copy:     filepath.Join(dir, "rows", row.module.ID, row.f.Name+".o"),
+			object:   row.object,
+			copy:     copied,
 			renames:  portRenameLines(object.prefix, renames),
 			sections: portSectionLines(object.code, sections[1]),
 		}
@@ -734,6 +787,16 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 	for stop := range link.stops {
 		define(stop, "link/traps.c")
 	}
+	natives, changes, gameMain, err := portRowNatives(config, binder, rows, psyz)
+	if err != nil {
+		problems = append(problems, err.Error())
+	}
+	link.changes = changes
+	for _, change := range changes {
+		define(change.native, "link/native.c")
+		link.game[change.native] = true
+		link.functions = append(link.functions, change.native)
+	}
 	for name, by := range defined {
 		for _, library := range []struct {
 			path    string
@@ -743,10 +806,6 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 				problems = append(problems, fmt.Sprintf("%s, which %s defines, is also defined by %s", name, by, library.path))
 			}
 		}
-	}
-	natives, gameMain, err := portRowNatives(config, binder, rows, psyz)
-	if err != nil {
-		problems = append(problems, err.Error())
 	}
 	if len(problems) > 0 {
 		sort.Strings(problems)
@@ -798,7 +857,7 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 	for name, data := range map[string][]byte{
 		"globals.ld":  portGlobalsScript(prefix, link.labels),
 		"traps.c":     portTrapsSource(prefix, stops),
-		"native.c":    portNativeSource(prefix, sections, natives, gameMain),
+		"native.c":    portNativeSource(prefix, sections, natives, changes, gameMain),
 		"objects.rsp": objectList.Bytes(),
 		"twins.rsp":   twinList.Bytes(),
 		"report.txt":  portLinkReport(filepath.Base(dir), link),
@@ -833,15 +892,17 @@ func portSectionLines(code []string, section string) []byte {
 }
 
 // portRowNatives is each function row's function in the port, in the order
-// of portLoaderRows: its copy, or what a Psy-Q row binds to, or "" when the
-// port has no body for it; and the index of MAIN's main, which the port's
-// main calls.
-func portRowNatives(config *projectConfig, binder *portBinder, rows []portRow, psyz map[string]bool) ([]string, int, error) {
-	copied := map[*functionSpec]bool{}
+// of portLoaderRows: its copy, the jump to its two versions' copies, or what a
+// Psy-Q row binds to, or "" when the port has no body for it; the rows with
+// two versions; and the index of MAIN's main, which the port's main calls.
+func portRowNatives(config *projectConfig, binder *portBinder, rows []portRow, psyz map[string]bool) ([]string, []portChange, int, error) {
+	copied, changed := map[*functionSpec]bool{}, map[*functionSpec]bool{}
 	for _, row := range rows {
 		copied[row.f] = true
+		changed[row.f] = row.version != ""
 	}
 	var natives []string
+	var changes []portChange
 	gameMain := -1
 	for _, m := range config.Modules {
 		for index := range m.Functions {
@@ -853,6 +914,9 @@ func portRowNatives(config *projectConfig, binder *portBinder, rows []portRow, p
 				if m.ID == mainModuleID && f.Name == "main" {
 					gameMain = len(natives)
 				}
+				if changed[f] {
+					changes = append(changes, portChange{len(natives), native})
+				}
 			case strings.HasPrefix(m.sourceOf(f), psyqLibraryDir):
 				native, _ = psyqBinding(f.Name, psyz)
 			}
@@ -860,21 +924,26 @@ func portRowNatives(config *projectConfig, binder *portBinder, rows []portRow, p
 		}
 	}
 	if gameMain < 0 {
-		return nil, 0, fmt.Errorf("%s has no copy of main, which the port's main calls", mainModuleID)
+		return nil, nil, 0, fmt.Errorf("%s has no copy of main, which the port's main calls", mainModuleID)
 	}
-	return natives, gameMain, nil
+	return natives, changes, gameMain, nil
 }
 
 // portNativeSource is link/native.c: the function of each row, which the
 // loader writes in the data words that hold a row's address
-// (port_loader_native), MAIN's main (port_game_main) and the marks around
-// the game's code (port_game_code_start and port_game_code_end).
-func portNativeSource(prefix string, sections [3]string, natives []string, gameMain int) []byte {
+// (port_loader_native), MAIN's main (port_game_main), the rows an option
+// changes, with both versions of each (port_changed_functions) and the jump
+// that is the row's function, to the version the program picks
+// (port_changed_targets), and the marks around the game's code
+// (port_game_code_start and port_game_code_end). The jumps lie between the
+// marks, with the copies.
+func portNativeSource(prefix string, sections [3]string, natives []string, changes []portChange, gameMain int) []byte {
 	var out bytes.Buffer
 	out.WriteString("/* Written by make build EDITION=port from target/: the port's function of\n" +
 		" * each function row of target/, in its order (port_loader_native, 0 for a row\n" +
-		" * the port has no body for), MAIN's main, and the marks around the game's\n" +
-		" * code. */\n#include <stdint.h>\n\n#include \"loader.h\"\n#include \"program.h\"\n\n")
+		" * the port has no body for), MAIN's main, the rows an option changes with\n" +
+		" * their two versions and their jumps (changes.h), and the marks around the\n" +
+		" * game's code. */\n#include <stdint.h>\n\n#include \"changes.h\"\n#include \"loader.h\"\n#include \"program.h\"\n\n")
 	declared := map[string]int{}
 	for _, native := range natives {
 		if _, ok := declared[native]; native != "" && !ok {
@@ -893,20 +962,50 @@ func portNativeSource(prefix string, sections [3]string, natives []string, gameM
 	fmt.Fprintf(&out, "};\n\nuint32_t port_loader_native(int row) {\n"+
 		"    return row >= 0 && row < %d ? (uint32_t)(uintptr_t)natives[row] : 0;\n}\n\n", len(natives))
 	fmt.Fprintf(&out, "void (*const port_game_main)(void) = row_%d;\n\n", declared[natives[gameMain]])
+	targets, versions := "0", "{ -1, 0, 0 }" // C has no array of none
+	if len(changes) > 0 {
+		targets, versions = "", ""
+	}
+	for index, change := range changes {
+		fmt.Fprintf(&out, "void changed_%d(void) __asm__(%s);\nvoid original_%d(void) __asm__(%s);\n",
+			index, cStringLiteral(prefix+change.native+portChangedVersion), index, cStringLiteral(prefix+change.native+portOriginalVersion))
+		targets += fmt.Sprintf("\n    changed_%d,", index)
+		versions += fmt.Sprintf("\n    { %d, changed_%d, original_%d },", change.row, index, index)
+	}
+	fmt.Fprintf(&out, "\nconst int port_changed_function_count = %d;\n", len(changes))
+	fmt.Fprintf(&out, "const port_changed_function_t port_changed_functions[] = {%s\n};\n", versions)
+	fmt.Fprintf(&out, "/* What each jump below jumps to, in port_changed_functions' order. */\n"+
+		"void (*port_changed_targets[])(void) = {%s\n};\n\n", targets)
 	// COFF's assembler has no .pushsection: there the marks go back to .text.
 	open, flags, back := ".pushsection ", `"ax",@progbits`, ".popsection"
 	if prefix != "" {
 		open, flags, back = ".section ", `"x"`, ".text"
 	}
+	assembly := func(comment string, lines []string) {
+		quoted := make([]string, len(lines))
+		for index, line := range lines {
+			quoted[index] = `"` + strings.ReplaceAll(line, `"`, `\"`) + `\n"`
+		}
+		out.WriteString("/* " + comment + " */\n__asm__(" + strings.Join(quoted, "\n        ") + ");\n")
+	}
 	var lines []string
 	for index, mark := range []string{"port_game_code_start", "port_game_code_end"} {
-		for _, line := range []string{open + sections[2*index] + "," + flags, ".globl " + prefix + mark,
-			prefix + mark + ":", back} {
-			lines = append(lines, `"`+strings.ReplaceAll(line, `"`, `\"`)+`\n"`)
-		}
+		lines = append(lines, open+sections[2*index]+","+flags, ".globl "+prefix+mark, prefix+mark+":", back)
 	}
-	out.WriteString("/* The marks around the game's code, in the sections the linker puts before\n" +
-		" * and after the copies' code. */\n__asm__(" + strings.Join(lines, "\n        ") + ");\n")
+	assembly("The marks around the game's code, in the sections the linker puts before\n * and after the copies' code.", lines)
+	if len(changes) > 0 {
+		lines = []string{open + sections[1] + "," + flags}
+		for index, change := range changes {
+			lines = append(lines, ".p2align 4", ".globl "+prefix+change.native)
+			if prefix == "" { // ELF: a function, as its versions are (portFunctionNames)
+				lines = append(lines, ".type "+change.native+",@function")
+			}
+			lines = append(lines, prefix+change.native+":", fmt.Sprintf("jmp *%sport_changed_targets+%d", prefix, 4*index))
+		}
+		out.WriteString("\n")
+		assembly("The function of each row an option changes, a jump to the version picked, of\n"+
+			" * 6 bytes: a hook takes a function's first 5 (run.c, replay.c).", append(lines, back))
+	}
 	return out.Bytes()
 }
 
@@ -917,15 +1016,10 @@ func addWaiting(waiting map[string]map[string]bool, kind, name string) {
 	waiting[kind][name] = true
 }
 
-// readPortObjects reads each source's object, jobs at a time.
-func readPortObjects(objects map[string]string, jobs int) (map[string]*portObject, error) {
-	sources := make([]string, 0, len(objects))
-	for source := range objects {
-		sources = append(sources, source)
-	}
-	sort.Strings(sources)
-	read := make([]*portObject, len(sources))
-	errs := make([]error, len(sources))
+// readPortObjects reads objects, jobs at a time.
+func readPortObjects(objects []string, jobs int) (map[string]*portObject, error) {
+	read := make([]*portObject, len(objects))
+	errs := make([]error, len(objects))
 	work := make(chan int)
 	var wait sync.WaitGroup
 	for worker := 0; worker < max(jobs, 1); worker++ {
@@ -933,11 +1027,11 @@ func readPortObjects(objects map[string]string, jobs int) (map[string]*portObjec
 		go func() {
 			defer wait.Done()
 			for index := range work {
-				read[index], errs[index] = readPortObject(objects[sources[index]])
+				read[index], errs[index] = readPortObject(objects[index])
 			}
 		}()
 	}
-	for index := range sources {
+	for index := range objects {
 		work <- index
 	}
 	close(work)
@@ -945,9 +1039,9 @@ func readPortObjects(objects map[string]string, jobs int) (map[string]*portObjec
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
-	result := make(map[string]*portObject, len(sources))
-	for index, source := range sources {
-		result[source] = read[index]
+	result := make(map[string]*portObject, len(objects))
+	for index, object := range objects {
+		result[object] = read[index]
 	}
 	return result, nil
 }
@@ -1101,6 +1195,7 @@ func portLinkReport(target string, link *portLink) []byte {
 	var out bytes.Buffer
 	fmt.Fprintf(&out, "# Written by make build EDITION=port from target/: the names of the port's\n# link for %s.\n\n", target)
 	fmt.Fprintf(&out, "function copies: %d (%d under their module's name)\n", link.copies, link.qualified)
+	fmt.Fprintf(&out, "functions in two versions, the one an option changes and the original's: %d\n", len(link.changes))
 	fmt.Fprintf(&out, "globals at their PS1 addresses: %d\n", len(link.labels))
 	fmt.Fprintf(&out, "traps: %d\n", len(link.traps))
 	fmt.Fprintf(&out, "stops, for functions without a body yet: %d\n", len(link.stops))

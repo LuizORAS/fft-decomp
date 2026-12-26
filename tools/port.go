@@ -286,11 +286,28 @@ func validatePort(config *projectConfig, fail func(string, ...any)) {
 	}
 }
 
+// portChangedSources are those of sources, the ones the port compiles, that a
+// function row with a change names: the port compiles each a second time as
+// the original game has it, with PORT alone, and picks at run time which of a
+// row's two versions runs (bindPort).
+func (config *projectConfig) portChangedSources(sources []string) []string {
+	changed := map[string]bool{}
+	for _, m := range config.Modules {
+		for index := range m.Functions {
+			if f := &m.Functions[index]; len(f.Change) > 0 {
+				changed[m.portSourceOf(f)] = true
+			}
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(sources), func(source string) bool { return !changed[source] })
+}
+
 // portSourcesCMake is build/<edition>/sources.cmake, which the port's CMake
-// project includes: the edition's options, the sources it compiles and the
-// ones target/port.yaml lists, as paths from the repository root, and the
+// project includes: the edition's options, the sources it compiles, those of
+// them it also compiles as the original game has them (portChangedSources) and
+// the ones target/port.yaml lists, as paths from the repository root, and the
 // loader's table beside it.
-func portSourcesCMake(edition *buildEdition, compiled, pending []string) []byte {
+func portSourcesCMake(edition *buildEdition, compiled, changed, pending []string) []byte {
 	var out bytes.Buffer
 	fmt.Fprintf(&out, "# Written by make build EDITION=%s from target/.\n", edition.Name)
 	fmt.Fprintf(&out, "set(FFT_PORT_OPTIONS %s)\n", strings.Join(edition.Options, " "))
@@ -298,7 +315,7 @@ func portSourcesCMake(edition *buildEdition, compiled, pending []string) []byte 
 	for _, list := range []struct {
 		name    string
 		sources []string
-	}{{"FFT_PORT_SOURCES", compiled}, {"FFT_PORT_PENDING", pending}} {
+	}{{"FFT_PORT_SOURCES", compiled}, {"FFT_PORT_CHANGED_SOURCES", changed}, {"FFT_PORT_PENDING", pending}} {
 		fmt.Fprintf(&out, "set(%s", list.name)
 		for _, source := range list.sources {
 			fmt.Fprintf(&out, "\n    %s", source)
@@ -334,7 +351,7 @@ func portTargetSelection(selection string) ([]string, error) {
 // SDL3, then the layouts of the types the game's code and PSY-Z both define
 // (checkPortABI), then each source target/port.yaml lists built apart, which
 // must still fail, then the copy of its object each compiled function row gets,
-// with its names bound (bindPort), the program that links them
+// two for a row an option changes, with its names bound (bindPort), the program that links them
 // (checkPortProgram), and the tests of the fault handler (testPortMemory),
 // of the port's C of the game's assembly (testPortTwins), of the loader
 // (testPortLoader) and of the program (testPortProgram).
@@ -361,9 +378,10 @@ func (p project) buildPort(config *projectConfig, edition *buildEdition, targets
 			compiled = append(compiled, source)
 		}
 	}
+	changed := config.portChangedSources(compiled)
 	out := filepath.Join(p.root, "build", edition.Name)
 	sourcesFile := filepath.Join(out, "sources.cmake")
-	if err := writeFileIfChanged(sourcesFile, portSourcesCMake(edition, compiled, pending)); err != nil {
+	if err := writeFileIfChanged(sourcesFile, portSourcesCMake(edition, compiled, changed, pending)); err != nil {
 		return err
 	}
 	table, counts, err := portLoaderTable(config, edition)
@@ -377,7 +395,8 @@ func (p project) buildPort(config *projectConfig, edition *buildEdition, targets
 	if err != nil {
 		return err
 	}
-	fmt.Printf("port: %d C sources, %d of them listed in %s\n", len(compiled)+len(pending), len(pending), portPath)
+	fmt.Printf("port: %d C sources, %d of them listed in %s; %d that an option changes compile a second time, as the original game has them\n",
+		len(compiled)+len(pending), len(pending), portPath, len(changed))
 	fmt.Printf("port: the loader's table (%s): %d modules, %d function rows, %d function words (%d more in Psy-Q's own tables, which PSY-Z replaces), %d data edits of %s, %d disc files\n",
 		p.relative(filepath.Join(out, portLoaderTableName)), counts.modules, counts.rows, counts.words, counts.psyq, counts.edits,
 		strings.Join(edition.Options, " "), counts.files)
@@ -425,6 +444,8 @@ func (p project) buildPort(config *projectConfig, edition *buildEdition, targets
 		fmt.Printf("port %s: compiled with PSY-Z and SDL3, and the %d sources %s lists still fail\n", target, len(pending), portPath)
 		fmt.Printf("port %s: %d function copies in %s (%d under their module's name), %d globals at their PS1 addresses, %d traps\n",
 			target, link.copies, p.relative(filepath.Join(dir, "rows")), link.qualified, len(link.labels), len(link.traps))
+		fmt.Printf("port %s: %d changed functions in two versions, the Developer's Cut's and the original's, which the program picks at run time\n",
+			target, len(link.changes))
 		fmt.Printf("port %s: Psy-Q functions: %d from PSY-Z, %d from PSY-Z under names of its own, %d from the system's C library\n",
 			target, len(link.psyq[portPsyqPSYZ]), len(link.psyq[portPsyqRenamed]), len(link.psyq[portPsyqSystem]))
 		fmt.Printf("port %s: %d stops for functions without a body yet: %d Psy-Q functions, %d routines in assembly, %d functions of pending sources (%s)\n",
@@ -448,7 +469,7 @@ func (p project) buildPort(config *projectConfig, edition *buildEdition, targets
 		if err := p.testPortLoader(dir, target, jobs); err != nil {
 			return err
 		}
-		if err := p.testPortProgram(dir, target, p.portTitleReference(config, edition)); err != nil {
+		if err := p.testPortProgram(dir, target, p.portTitleReference(config, edition), p.portOriginalTitleReference()); err != nil {
 			return err
 		}
 	}
