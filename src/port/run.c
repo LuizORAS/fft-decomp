@@ -1,7 +1,7 @@
 /* A run's script (run.h): where the program stops, how many frames the game
  * may show, the buttons tapped on the first pad, the steps of a route as the
- * smoke's sessions take them, and the pictures it writes, each frame counted
- * at the game's VSync, on its thread. */
+ * smoke's sessions take them, the settings it changes on the way and the
+ * pictures it writes, each frame counted at the game's VSync, on its thread. */
 #include "run.h"
 
 #include <SDL3/SDL_error.h>
@@ -17,6 +17,7 @@
 #include "loader_table.h"
 #include "memory.h"
 #include "program.h"
+#include "settings.h"
 
 /* The emulator's taps (tools/emulator.lua): frames a tap holds its button,
  * and from one tap to the next. */
@@ -44,6 +45,7 @@
 
 #define STEPS     16
 #define STEP_TAPS 8
+#define SETTINGS  64
 
 /* A name of the game's link (globals.ld, native.c), with the system's prefix
  * of C names. */
@@ -75,6 +77,14 @@ static unsigned int taps[16];
 static int tap_count;
 static const char* shot_file;
 static const char* shots_dir;
+/* --set-at: the settings the run changes, each at a frame or, with a step's
+ * number, when that step ends; taken once. */
+static struct {
+    unsigned int frame;
+    int step;
+    const char* setting;
+} settings[SETTINGS];
+static int setting_count;
 
 static const struct {
     const char* name;
@@ -385,8 +395,8 @@ static int battle_effect = -1;
  * the presses so far, and the unit and count its last Circle placed. */
 static int battle_deploy, deploy_active, deploy_presses, deploy_circled = -1, deploy_circled_count;
 /* --world-formation: 1 once the world map's cursor first runs, 2 once
- * Triangle opened WORLD's menu; the frame it last ran and the frames it has
- * stayed free. */
+ * Triangle opened WORLD's menu, 3 once the step that waited for its choice
+ * ends; the frame the cursor last ran and the frames it has stayed free. */
 static int world_formation, map_state;
 static unsigned int map_seen_frame, map_free;
 
@@ -421,6 +431,41 @@ int port_run_add_step(const char* text) {
 
 void port_run_set_shots(const char* dir) {
     shots_dir = dir;
+}
+
+int port_run_add_setting(const char* text) {
+    const char* colon = strchr(text, ':');
+    int at_step = strncmp(text, "step", 4) == 0;
+    const char* digits = at_step ? text + 4 : text;
+    unsigned long at;
+    char* end;
+
+    at = strtoul(digits, &end, 10);
+    if (!colon || end != colon || end == digits || *digits == '-' || (at_step && (at == 0 || at > STEPS))
+        || setting_count == SETTINGS) {
+        fprintf(stderr, "port: --set-at: %s is not FRAME:NAME=on or stepN:NAME=on, or one too many\n", text);
+        return -1;
+    }
+    if (!port_settings_check(colon + 1)) {
+        return -1;
+    }
+    settings[setting_count].frame = at_step ? 0 : (unsigned int)at;
+    settings[setting_count].step = at_step ? (int)at : 0;
+    settings[setting_count].setting = colon + 1;
+    setting_count++;
+    return 0;
+}
+
+/* Takes the settings of a frame, or of the step that ended, and says when. */
+static void take_settings(unsigned int frame, int ended_step) {
+    int i;
+    for (i = 0; i < setting_count; i++) {
+        if (settings[i].setting && settings[i].step == ended_step && (ended_step || frame >= settings[i].frame)) {
+            fprintf(stderr, "port: at frame %u the run changes a setting\n", frame);
+            port_settings_set(settings[i].setting);
+            settings[i].setting = NULL;
+        }
+    }
 }
 
 static int set_turn_plan(const walk_target_t* plan, int length) {
@@ -625,6 +670,10 @@ static unsigned int route_pad(unsigned int frame) {
                 snprintf(file, sizeof file, "%s/step-%02d.png", shots_dir, step + 1);
                 write_shot(file);
             }
+            take_settings(frame, step + 1);
+            if (map_state == 2) {
+                map_state = 3;
+            }
             if (++step == step_count) {
                 char line[96];
                 snprintf(line, sizeof line, "the route's last step ends at frame %u", frame);
@@ -693,6 +742,7 @@ static void on_vsync(void) {
         port_run_shot();
         exit(5);
     }
+    take_settings(frame, 0);
     if (step_count || turn_plan || battle_effect >= 0 || battle_deploy || world_formation) {
         pressed = route_pad(frame);
     } else if (tap_count) {

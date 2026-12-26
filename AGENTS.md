@@ -70,7 +70,7 @@ remain excluded. Never modify `meta/`.
 | `src/<module>/` | One C file per function, named after it (a `.s` file for an original hand-written routine, with the C twin only the port compiles beside it) |
 | `src/shared/<subsystem>/` | Proven shared implementations: one source compiled at every original entry that runs it, bound per module with `source:` and `source_symbol` in `target/` |
 | `src/lib/psyq/<library>/`, `src/lib/suzuki/` | Byte-exact library reconstructions, registered with explicit `source:` paths in their original module |
-| `src/port/` | The native port's CMake project (`CMakeLists.txt`), a toolchain file per target (`cmake/`), its platform layer (the program's `main.c`, the version of each function an option changes, `changes.c`, the game's reset, `reset.c`, and threads, `threads.c`, the PS1's memory, `memory.c`, and divisions, `divide.c`, and the loader of the player's disc, `loader.c` with `disc.c` and `sha256.c`) and the platform's tests (`test/`) |
+| `src/port/` | The native port's CMake project (`CMakeLists.txt`), a toolchain file per target (`cmake/`), its platform layer (the program's `main.c`, the switches of the Developer's Cut's changes, `changes.c`, and the settings that turn them, `settings.c`, the game's reset, `reset.c`, and threads, `threads.c`, the PS1's memory, `memory.c`, and divisions, `divide.c`, and the loader of the player's disc, `loader.c` with `disc.c` and `sha256.c`) and the platform's tests (`test/`) |
 | `include/fft/` | Module headers (`main.h`, `world.h`, `wldcore.h`, `open.h`, `effect.h`, `event_<overlay>.h`), BATTLE's subsystem headers (`battle_<subsystem>.h`, all included by `battle.h`) and shared type headers (`data.h`, `gfx.h`, `map.h`, `memory.h`, `menu.h`, `menu_script.h`, `script.h`, `sound.h`, `thread.h`, `unit.h`), plus `disc.h` and `ram.h`, generated from `target/disc.yaml` and `target/ram.yaml`, and `port.h`, what the port's platform gives the game's code |
 | `include/psx/` | Psy-Q SDK, library and PS1 hardware declarations (keep SDK names and signatures) |
 | `target/*.yaml` | Every disc module: functions with hashes, data names, libraries, regions |
@@ -78,6 +78,7 @@ remain excluded. Never modify `meta/`.
 | `target/ram.yaml` | The RAM the modules load into: each window with its modules and what bounds it, and the windows resident together |
 | `target/editions.yaml` | The build options sources test with `#ifdef` and the editions that combine them; the build without an edition is the original disc |
 | `target/edits.yaml` | The bytes an option changes in place in a module's data or a disc file, each with the hash of the original bytes it replaces |
+| `target/switches.yaml` | The switches with which the port turns the Developer's Cut's changes on and off at run time, by group |
 | `target/port.yaml` | The C sources the native port cannot compile yet, each with the reason |
 | `tools/` | Go tooling (its own module), rebuilt from the working tree on every `make` call, and the emulator scripts of `make smoke`, `make scenario` and `make trace`: what their runs share (`emulator.lua`), their own (`smoke.lua`, `scenario.lua`, `trace.lua`), the scenarios (`scenarios/`) and the runner (`emulator.sh`) |
 | `QUIRKS.md` | Index of retail bugs and code that looks wrong on purpose |
@@ -114,7 +115,7 @@ make check [MODULE=x]      # compile and compare with target/ hashes; no BIN nee
 make build [MODULE=x]      # link each module whole from its objects and the bytes between them, taking each name another module places from that module's link (a second pass); compare with the original file (function hashes without the BIN, the data bytes then zeros); fail on an image past its RAM window and print each window's room; every module with the BIN also builds the disc in build/disc and checks its sha256
 make build SHIFT=16        # a test disc in build/shift: every module's image opens 16 bytes (break instructions) at its start, MAIN pads to whole sectors and a file that outgrows its sectors moves; fail on a word that changed unexplained (needs the BIN)
 make build EDITION=dc      # an edition of target/editions.yaml (dc: the Developer's Cut): every source preprocessed with its options (-DFIX_BUGS ...), outputs and disc under build/dc; build and check run its change guard first, and build moves everything after a changed function that grows and writes the data edits of its options (see editions.yaml and edits.yaml below); check, warnings, decl-check, diff, checksums, smoke and patch take EDITION too, and the commands that check the original disc refuse it
-make build EDITION=port    # the native port (the edition port), in the port's image: target/'s C sources compiled by CMake for Linux and Windows 32-bit into build/port/<target>, with PSY-Z and SDL3 from external/psyz (fetched when missing), apart from the Psy-Q libraries' sources PSY-Z replaces (all but those tools/port.go's portPsyqSources names), and with the routines in assembly by their C twins; fails on a source that does not compile and on one target/port.yaml lists that does; then gives each function row whose C it compiles its own copy of its source's object, two for a row an option changes (the source compiled a second time with PORT alone, as the original game has it), its names bound as the PS1 link binds them (build/port/<target>/rows), and writes in build/port/<target>/link each global that code uses at its PS1 address (globals.ld), a trap for each function a module names in a module never in RAM with it and a stop for each function the port has no body for yet (traps.c), each row's function for the loader and a jump to the version picked for each changed row (native.c) and what has no body yet (report.txt), and links them with PSY-Z, SDL3 and src/port/ into the program build/port/<target>/fft_port, whose data must not be executable and whose game's code must lie apart, once the types both include/psx and PSY-Z define are laid out alike (build/port/<target>/abi/report.txt); then builds the tests of src/port/memory.c's fault handler, over each form of memory access through a register in the game's code (build/port/<target>/test/memory_forms.h) and a thread past its stack's end, of the port's C of what the game has in assembly, of its divisions and of the libraries' C it compiles, each piece against the PS1's words (build/port/<target>/test/twin_code.h), and of src/port/loader.c with the table it writes from target/ (build/port/loader_table.c), over a synthetic disc and over scus-94221.bin when it is at the root, and runs them and the program over the same discs, which must reach the game's main and stop there over the synthetic disc (`--stop-at-main`), and over scus-94221.bin reach the title's menu (`--stop-at open_title_update_menu`) within 9000 frames, once without input, once tapping Start and once as the original game (`--original`) tapping Start, and write the picture the TV shows there (`--shot`, build/port/<target>/title.png, title-start.png and title-original.png), which must equal the emulator's of `make smoke EDITION=dc` (of `make smoke` for the original game) pixel for pixel in the PS1's 15-bit color when that is there, on linux32 (win32's run on Windows, in CI); PORT_TARGET=linux32 (or win32) builds one target
+make build EDITION=port    # the native port (the edition port), in the port's image: target/'s C sources compiled by CMake for Linux and Windows 32-bit into build/port/<target>, with PSY-Z and SDL3 from external/psyz (fetched when missing), apart from the Psy-Q libraries' sources PSY-Z replaces (all but those tools/port.go's portPsyqSources names), and with the routines in assembly by their C twins; fails on a source that does not compile and on one target/port.yaml lists that does; then gives each function row whose C it compiles its own copy of its source's object, two for a row an option changes (the source compiled a second time with PORT alone, as the original game has it), its names bound as the PS1 link binds them (build/port/<target>/rows), and writes in build/port/<target>/link each global that code uses at its PS1 address (globals.ld), a trap for each function a module names in a module never in RAM with it and a stop for each function the port has no body for yet (traps.c), each row's function for the loader and a jump to the version picked for each changed row (native.c) and what has no body yet (report.txt), and links them with PSY-Z, SDL3 and src/port/ into the program build/port/<target>/fft_port, whose data must not be executable and whose game's code must lie apart, once the types both include/psx and PSY-Z define are laid out alike (build/port/<target>/abi/report.txt); then builds the tests of src/port/memory.c's fault handler, over each form of memory access through a register in the game's code (build/port/<target>/test/memory_forms.h) and a thread past its stack's end, of the port's C of what the game has in assembly, of its divisions and of the libraries' C it compiles, each piece against the PS1's words (build/port/<target>/test/twin_code.h), and of src/port/loader.c with the table it writes from target/ (build/port/loader_table.c), over a synthetic disc and over scus-94221.bin when it is at the root, with the switches on and off (over the BIN each switch that holds data edits alone, and a read under way when they turn), and runs them; checks the program's settings, each switch of target/switches.yaml turning its own functions and data edits and no other, and its settings file read and written; and runs the program over the same discs, which must reach the game's main and stop there over the synthetic disc (`--stop-at-main`), and over scus-94221.bin reach the title's menu (`--stop-at open_title_update_menu`) within 9000 frames, once without input, once tapping Start and once as the original game (`--original`) tapping Start, and write the picture the TV shows there (`--shot`, build/port/<target>/title.png, title-start.png and title-original.png), which must equal the emulator's of `make smoke EDITION=dc` (of `make smoke` for the original game) pixel for pixel in the PS1's 15-bit color when that is there, on linux32 (win32's run on Windows, in CI); PORT_TARGET=linux32 (or win32) builds one target
 make patch-check [MODULE=x] # cross-check make build the way the disc was built before the link: each function compiled alone and written over a copy of its original module image, every copy identical, and every module's copy makes the disc in build/patch/disc, sha256 checked (needs the BIN)
 make extract               # extract the BIN (build/checksums/diff do it on demand)
 make checksums             # refresh hashes from the ORIGINAL bytes only (functions and data edits)
@@ -131,7 +132,7 @@ make trial TWINS=t0001     # compile each twin's source at the others' entries (
 make unit-check [MODULE=x] # compile each original translation unit whole from its members' sources
 make smoke                 # boot the original and the shifted test disc in PCSX-Redux (PCSX_REDUX=path) from tools/smoke.lua: a new game through Orbonne (ATTACK.OUT, an effect file's code) to the save screen, then Continue through Gariland to the world map's formation screen, each checkpoint checking the code in RAM; logs and screenshots in build/smoke, about 50 minutes (after make build and make build SHIFT=16); EDITION=dc boots the Developer's Cut disc alone, in build/dc/smoke, about 25 minutes (after make build EDITION=dc)
 make trace [SESSION=s]     # record one of make smoke's sessions in PCSX-Redux from tools/trace.lua, for the native port's comparison with the emulator, which ran each session byte for byte the same way every time it was measured: SESSION=orbonne (default; a new game to the first battle's main loop, about a minute), new-game (to the save, about 18 minutes) or world-map (after SESSION=new-game: Continue from its save through Gariland to the world map's formation screen, about 17 minutes), on the original disc (after make build) or with EDITION=dc on the Developer's Cut's (after make build EDITION=dc); the RAM's and the scratchpad's words that changed at each of the game's waits for the vertical blank (VSync(0) or VSync(n > 1)), each interrupt (vertical blank, sound tick, SPU, CD sector, the movie's MDEC) in the order it landed among the game's calls the port also makes (rand, PadRead, the sound driver's entries and the CD's commands, each with its return, the stream's StUnSetRing, the CD's polls, VSync(1)) and what the pad, the polls and VSync(1) returned; the report checks both files, compresses them and writes trace.txt (the format's version, disc, emulator, counts, each file's sha256), and fails when a trace of the same version, disc and emulator differs from the previous one; in build/trace or build/dc/trace, never committed (the RAM holds the game)
-make port-route            # after make build EDITION=port: the linux32 program over scus-94221.bin takes make smoke's route, a new game through Orbonne (Wait on each turn, Cure 4's effect file) to the save on a memory card image, then Continue from it through Gariland (its deployment filled, Auto-battle on each turn) to the world map's formation screen; the title's and the first battle's pictures must equal make smoke EDITION=dc's, the others print how many pixels differ (the port's CD loads faster, so its battles part from the emulator's); about 11 minutes, outside CI; output, pictures and card in build/port/linux32/route
+make port-route            # after make build EDITION=port: the linux32 program over scus-94221.bin takes make smoke's route, a new game through Orbonne (Wait on each turn, Cure 4's effect file) to the save on a memory card image, then Continue from it through Gariland (its deployment filled, Auto-battle on each turn) to the world map's formation screen, which it then leaves and opens again with the switch full-screen-width off, so its last column must go from drawn to black; the title's and the first battle's pictures must equal make smoke EDITION=dc's, the others print how many pixels differ (the port's CD loads faster, so its battles part from the emulator's); about 11 minutes, outside CI; output, pictures and card in build/port/linux32/route
 make port-replay [SESSION=s] # after make trace EDITION=dc [SESSION=s] and make build EDITION=port: the linux32 program over scus-94221.bin follows the trace (--replay) on PSY-Z's replay clock, doing what the session's script did beside it (new-game: Cure 4's effect at the first effect request, a new card in slot 1; world-map: the card its trace's run started with): each interrupt comes where the trace placed it among the game's calls (one inside a driver entry or a CD command right after it), each call the trace has must come from the same function, with the same arguments where the trace records them, and the pad, the CD's polls and commands and VSync give what they gave the emulator; it fails where the game parts from the trace, then compares the RAM at each wait with the trace's through the two discs' links and lists the words that differ, leaving out what the port keeps otherwise (code and function words, the kernel's area, the stacks and threads' registers, what a routine in assembly keeps, a read in progress and its bytes past the module's file, free heap cells and a taken one's words until the game writes them, the movie decoders' output, a copy of what a local the game leaves unset held, in a record or in a primitive of a packet area, what a module no longer in RAM left in its room as its file holds it; what else it left there is compared through its links until the game writes it) and naming each word from the first wait it differs at; outside CI; output, ram.bin, reads.txt and compare.txt in build/port/linux32/replay/SESSION; ORIGINAL=1, after make trace [SESSION=s], runs the program as the original game (--original) over the original disc's trace, in build/port/linux32/replay/original/SESSION
 make scenario NAME=x       # run tools/scenarios/x.lua in PCSX-Redux on the original and the Developer's Cut disc (after make build EDITION=dc): from a memory card save in SAVES (default ~/fft-saves, never committed) to a situation, then compare the values it reads with what each disc expects; a passing run caches the situation as that disc's savestate in build/scenarios (CACHE=0 runs the setup again); PCSX-Redux 30177 (2026-11-02) loads these savestates, the build of 2026-10-03 crashes on them
 make reloc-check [MODULE=x] # fail on a data word that looks like a RAM address or a disc sector and is neither relocation, disc or ram word nor value, and on a RAM address split over two instructions outside code; link each module twice shifted to check every changed word, and list the findings in build/reloc-check (needs the BIN)
@@ -183,7 +184,7 @@ every module once. A pull request merges into
 
 ## target/*.yaml
 
-One YAML document per module, plus `disc.yaml`, `ram.yaml`, `editions.yaml`, `edits.yaml` and `port.yaml` (below); `event.yaml` and
+One YAML document per module, plus `disc.yaml`, `ram.yaml`, `editions.yaml`, `edits.yaml`, `switches.yaml` and `port.yaml` (below); `event.yaml` and
 `effect.yaml` hold many, separated by `---`. `make config-fmt` defines the canonical form (unquoted hex
 addresses, decimal sizes, one flow mapping per line, sorted rows) and
 `make check-config` rejects anything else.
@@ -303,11 +304,11 @@ length the code names that would move, a new global or function and an image
 past its window each fail with the reason.
 
 `edits.yaml` lists the data edits, the bytes an option changes in place:
-`{module, addr, bytes, option, hash, why}` in a module's bytes between
+`{module, addr, bytes, option, switch, hash, why}` in a module's bytes between
 functions, or `{file, offset, ...}` in a disc file that is not a module.
 `bytes` are the new bytes, two hex digits each, and `hash` is the hash of the
 original bytes they replace, which only `make checksums` writes, so the
-repository holds no disc bytes. An edition's `make build` writes the edits of
+repository holds no disc bytes. `switch` is the port's switch that applies it. An edition's `make build` writes the edits of
 its options, a file's in a copy under `build/<edition>/files` that its disc
 takes, and its word check expects their bytes. With the BIN it fails on an
 edit whose original bytes have another hash or already hold its bytes, and on
@@ -318,6 +319,23 @@ header), past its file's end (a table that grows is not an edit), over a
 relocation, disc or ram word or another edit, on a module's file given by
 offset, on a `mixed` file, on a whole word that reads as a RAM address and on
 an option no edition builds.
+
+`switches.yaml` lists the switches with which the port turns the Developer's
+Cut's changes on and off while the game runs: the groups, `{name, title}`, and
+the switches, `{name, group, when, title, functions}`. On, a switch gives its
+`functions` the Developer's Cut's version and applies the edits of
+`edits.yaml` whose `switch` names it; off, the game has the original's. `title`
+says what the game does with it on, and `when` when a change of it takes
+effect, read from the code that uses it: `now`, `battle` (the next battle at
+the latest), `screen` (the next time its screen opens), `load` (the next time
+the game reads its file) or `restart`. Functions that one entry of `QUIRKS.md`
+fixes together are in one switch. The group `difficulty` holds what the battle AI decides,
+save `two-weapon-kinds`, in `rules`, since no unit of the ENTD can hold two
+kinds in the ENTD's own equipment. When an edition builds `PORT`,
+`make check-config` fails on a changed function or an edit that is not in
+exactly one switch, on a switch that holds neither or a function no option
+changes, and on a name given twice or without a title. No PS1 disc reads the
+file: a PS1 edition's options are always on.
 
 `port.yaml` lists the C sources the native port cannot compile yet,
 `{source, why}`, each until its port code under `PORT` exists.
@@ -474,6 +492,9 @@ compiles the original:
 - The function's row lists the option in `change` and has its `dc_hash`
   (`make checksums EDITION=dc`). A data change is an `edits.yaml` row, never
   a table rewritten in C.
+- The port turns the change on and off: its functions and edits go in a switch
+  of `switches.yaml`, a new one unless an entry of `QUIRKS.md` fixes them
+  together with one that has a switch.
 - The `QUIRKS.md` entry stays, still describes the retail code and ends with
   "Fixed under `OPTION`: what the edition does." `make check-config` fails
   when a changed function has no entry that names it in backticks (its name,
@@ -556,16 +577,32 @@ with both discs byte-identical. The PS1 commands refuse the port edition;
   EDITION=port` fails on a division left to the CPU, and the twin test
   compares the forms of `src/port/test/divisions.c`, which the PS1's compiler
   and the port's both build. Another CPU needs macros of its own there.
-- The program holds the original game too: `--original` runs it without the
-  Developer's Cut's changes. Each source an option changes compiles twice, with
-  the edition's options and with `PORT` alone, and each of its rows gets a copy
-  of both (`NAME.changed`, `NAME.original`); `NAME` itself is a jump to the one
-  `src/port/changes.c` picks, so callers and data words follow the pick, and the
-  loader leaves the data edits out. So the code after `#else` runs in the port
-  as well: where it uses what the PS1 leaves in a register or on the stack, a
+- The program holds the original game too, and turns each change of the
+  Developer's Cut on and off while it runs, by the switches of
+  `target/switches.yaml` (`src/port/changes.c`). Each source an option changes
+  compiles twice, with the edition's options and with `PORT` alone, and each of
+  its rows gets a copy of both (`NAME.changed`, `NAME.original`); `NAME` itself
+  is a jump to the one the switch picks, so callers and data words follow the
+  pick from their next call. The loader applies a data edit when its switch is
+  on, and a read of a file keeps to its end the edits it began with, so a
+  compressed text never mixes the two; what the game already has in RAM stays
+  until it reads the file again. So the code after `#else` runs in the port as
+  well: where it uses what the PS1 leaves in a register or on the stack, a
   `#ifdef PORT` of its own before the option's conditional gives it, and the
   entry's "Fixed under `PORT`" says "without that change".
-  `make port-replay ORIGINAL=1` compares it with the original disc.
+  `make port-replay ORIGINAL=1` compares the program with every switch off
+  with the original disc.
+- The settings are a text file, `settings.txt` beside the program, then the
+  command line, which has the last word (`src/port/settings.c`): a line
+  `NAME = on` or `NAME = off` for a switch, a group or `all`, the last line to
+  name a switch deciding. Without the file every change is on. They never go on
+  the memory card. `--set NAME=off` takes one, `--settings FILE` reads another
+  file in place of `settings.txt`, `--original` turns every change off,
+  `--list-settings` writes them as they stand, in the form of the file, and
+  `--set-at WHEN:NAME=off` changes one while the game runs, WHEN being a frame
+  or `stepN`, the end of a route's step. The tools' runs start with
+  `--set all=on`, so a `settings.txt` left beside the program does not change
+  what they test.
 - The port links every module into one program, which the PS1 never held at
   once. Each function row of `target/` whose C the port compiles gets its
   own copy of its source's object, each name bound as the PS1 link binds it
@@ -606,8 +643,8 @@ with both discs byte-identical. The PS1 commands refuse the port edition;
   memory, and gives each sector of the BIN with
   the port's changes, the port's function in each data word that holds a
   function's address (save in the own tables of the Psy-Q libraries PSY-Z
-  replaces) and the data edits of the edition's options, each where the BIN
-  holds the bytes it replaces. It checks the BIN against the table
+  replaces) and the data edits of the edition's options whose switches are on,
+  each where the BIN holds the bytes it replaces. It checks the BIN against the table
   `make build EDITION=port` writes from `target/` (places, sizes and hashes,
   never the disc's bytes), runs a BIN that differs and says what differs: files
   missing, added, moved or resized, the modules, functions and function
@@ -678,7 +715,8 @@ with both discs byte-identical. The PS1 commands refuse the port edition;
   vertical blank, the sound tick, the drive's sector and the MDEC output's
   end where the trace placed them (`Psyz_ClockFire…`), and writes the RAM at
   each wait as the trace does (`make port-replay`); of the options below it
-  takes `--battle-effect`, `--shot`, `--original` and the cards.
+  takes `--battle-effect`, `--shot`, the settings (`--settings`, `--set`,
+  `--original`) and the cards.
 - PSY-Z draws in software (`Psyz_VideoSetHeadless`, which our fork adds):
   its rasterizer draws each command into a VRAM of its own, and the program
   opens no window, on any system.

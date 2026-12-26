@@ -64,7 +64,7 @@ fft_port_game(fft ${FFT_PORT_OPTIONS})
 
 # The sources an option of the Developer's Cut changes, a second time, as the
 # original game has them: with PORT alone. The program holds both versions
-# and picks one of each function at run time (changes.c).
+# and a switch picks one of each function at run time (changes.c).
 if(FFT_PORT_CHANGED_SOURCES)
     add_library(fft_original STATIC ${FFT_PORT_CHANGED_SOURCES})
     fft_port_game(fft_original PORT)
@@ -105,8 +105,10 @@ fft_port_platform(fft_platform)
 # The loader reads the disc (disc.c), checks it with SHA-256 (sha256.c)
 # against the table make build EDITION=port writes from target/
 # (FFT_PORT_LOADER_TABLE), loads MAIN and gives each sector of the disc with
-# the port's changes.
-add_library(fft_loader STATIC disc.c sha256.c loader.c ${FFT_PORT_LOADER_TABLE})
+# the port's changes. The switches of the Developer's Cut's changes
+# (changes.c), which turn its data edits and the changed functions on and off,
+# come from target/ too (FFT_PORT_SWITCHES).
+add_library(fft_loader STATIC changes.c disc.c sha256.c loader.c ${FFT_PORT_LOADER_TABLE} ${FFT_PORT_SWITCHES})
 fft_port_platform(fft_loader)
 
 # A program of the port: the PS1's RAM lies at 2 GiB, which a 32-bit Windows
@@ -173,15 +175,14 @@ target_link_libraries(fft_loader_test PRIVATE fft_loader fft_platform)
 fft_port_program(fft_loader_test)
 
 # The program: its main (main.c), a run's script (run.c), the replay of an
-# emulator's trace (replay.c), the version of each function an option changes
-# (changes.c), and what make
+# emulator's trace (replay.c), its settings (settings.c), and what make
 # build EDITION=port writes from target/ once the game is compiled: the
 # copies of the game's functions (link/objects.rsp, rewritten whenever a copy
 # is), each row's function, the jumps to the versions and the marks around
 # the game's code (link/native.c), the traps and stops (link/traps.c) and the globals at
 # their PS1 addresses (link/globals.ld, a script that adds to the linker's
 # own).
-add_executable(fft_port EXCLUDE_FROM_ALL changes.c main.c replay.c run.c ${CMAKE_BINARY_DIR}/link/native.c $<TARGET_OBJECTS:fft_traps>)
+add_executable(fft_port EXCLUDE_FROM_ALL main.c replay.c run.c settings.c ${CMAKE_BINARY_DIR}/link/native.c $<TARGET_OBJECTS:fft_traps>)
 fft_port_platform(fft_port)
 target_link_options(fft_port PRIVATE @${CMAKE_BINARY_DIR}/link/objects.rsp ${CMAKE_BINARY_DIR}/link/globals.ld)
 set_property(TARGET fft_port PROPERTY LINK_DEPENDS ${CMAKE_BINARY_DIR}/link/objects.rsp ${CMAKE_BINARY_DIR}/link/globals.ld)

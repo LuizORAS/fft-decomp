@@ -119,10 +119,10 @@ func (p project) portReplayCommand(args []string) error {
 		return fmt.Errorf("the replay runs over %s at the repository's root: %v", targetInput, err)
 	}
 	traces, record := filepath.Join(p.root, "build", base.Name, "trace"), "make trace EDITION="+base.Name
-	replay, options := filepath.Join(dir, "replay", *session), []string{}
+	replay, options := filepath.Join(dir, "replay", *session), []string{portSettingsReset, portSettingsAllOn}
 	if *original {
 		traces, record = filepath.Join(p.root, "build", "trace"), "make trace"
-		replay, options = filepath.Join(dir, "replay", "original", *session), []string{"--original"}
+		replay, options = filepath.Join(dir, "replay", "original", *session), append(options, "--original")
 	}
 	trace := filepath.Join(traces, *session)
 	for _, file := range []string{filepath.Join(trace, traceEventsName+".gz"), filepath.Join(trace, traceRAMName+".gz"), filepath.Join(traces, "names.tsv")} {

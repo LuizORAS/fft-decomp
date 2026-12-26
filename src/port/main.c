@@ -8,14 +8,19 @@
  *
  *   fft_port [--stop-at-main | --stop-at FUNCTION] [--frames N] [--tap BUTTONS | --step STEP...]
  *            [--battle-wait | --battle-auto] [--battle-deploy] [--world-formation] [--battle-effect ID]
- *            [--shot FILE] [--shots DIR] [--card1 FILE] [--card2 FILE] [--original] [BIN]
- *   fft_port --replay DIR [--battle-effect ID] [--shot FILE] [--card1 FILE] [--card2 FILE] [--original] [BIN]
+ *            [--shot FILE] [--shots DIR] [--set-at WHEN:NAME=on|off] [--card1 FILE] [--card2 FILE] [SETTINGS] [BIN]
+ *   fft_port --replay DIR [--battle-effect ID] [--shot FILE] [--card1 FILE] [--card2 FILE] [SETTINGS] [BIN]
+ *   fft_port --list-settings [SETTINGS]
+ *   SETTINGS: [--settings FILE] [--set NAME=on|off]... [--original]
  *
  * BIN is scus-94221.bin in the current directory when not given; the game
- * reads its sectors through PSY-Z's CD, which asks the loader for them. With
- * --original the game is the original disc's, without the Developer's Cut's
- * changes: each function they change runs in its original version
- * (changes.h) and the loader leaves their data edits out. With
+ * reads its sectors through PSY-Z's CD, which asks the loader for them. The
+ * settings turn the Developer's Cut's changes on and off (settings.h): those of
+ * settings.txt beside the program, or of --settings' FILE in its place, then
+ * --set's and --original's in the order given. --original turns every change
+ * off: the game is the original disc's. --list-settings writes the settings as
+ * they stand, in the form of their file, and ends the program with status 0;
+ * --set-at changes one while the game runs (run.h). With
  * --stop-at-main the program stops on the game's main thread where it would
  * call the game's main: a run over a disc whose data are not the game's (the
  * loader test's synthetic disc) goes on past it as those data lead, which
@@ -48,13 +53,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "changes.h"
 #include "fft/port.h"
 #include "loader.h"
 #include "memory.h"
 #include "program.h"
 #include "replay.h"
 #include "run.h"
+#include "settings.h"
 #include "threads.h"
 
 /* A read of the disc, which PSY-Z's CD asks of the port: the sector as the
@@ -78,9 +83,11 @@ static int usage(const char* program) {
     fprintf(stderr,
         "usage: %s [--stop-at-main | --stop-at FUNCTION] [--frames N] [--tap BUTTONS | --step STEP...]\n"
         "  [--battle-wait | --battle-auto] [--battle-deploy] [--world-formation] [--battle-effect ID]\n"
-        "  [--shot FILE] [--shots DIR] [--card1 FILE] [--card2 FILE] [--original] [BIN]\n"
-        "       %s --replay DIR [--battle-effect ID] [--shot FILE] [--card1 FILE] [--card2 FILE] [--original] [BIN]\n",
-        program, program);
+        "  [--shot FILE] [--shots DIR] [--set-at WHEN:NAME=on|off] [--card1 FILE] [--card2 FILE] [SETTINGS] [BIN]\n"
+        "       %s --replay DIR [--battle-effect ID] [--shot FILE] [--card1 FILE] [--card2 FILE] [SETTINGS] [BIN]\n"
+        "       %s --list-settings [SETTINGS]\n"
+        "SETTINGS: [--settings FILE] [--set NAME=on|off]... [--original]\n",
+        program, program, program);
     return 2;
 }
 
@@ -92,9 +99,18 @@ int main(int argc, char** argv) {
     const char* cards[2] = { NULL, NULL };
     const char* bin = "scus-94221.bin";
     const char* replay = NULL;
-    int step_count = 0, battle_wait = 0, battle_auto = 0, battle_deploy = 0, world_formation = 0, original = 0, i;
+    int step_count = 0, battle_wait = 0, battle_auto = 0, battle_deploy = 0, world_formation = 0, i;
+    /* The settings of the command line, in its order, and those the run changes. */
+    const char** settings = calloc((size_t)argc + 1, sizeof *settings);
+    const char** settings_at = calloc((size_t)argc + 1, sizeof *settings_at);
+    const char* settings_file = NULL;
+    int setting_count = 0, setting_at_count = 0, list_settings = 0;
     unsigned long frames = 0;
     int arg, have_bin = 0;
+    if (!settings || !settings_at) {
+        fprintf(stderr, "port: out of memory\n");
+        return 2;
+    }
     for (arg = 1; arg < argc; arg++) {
         if (strcmp(argv[arg], "--stop-at-main") == 0 && !stop_at) {
             stop_at_main = 1;
@@ -131,7 +147,15 @@ int main(int argc, char** argv) {
             cards[argv[arg][6] - '1'] = argv[arg + 1];
             arg++;
         } else if (strcmp(argv[arg], "--original") == 0) {
-            original = 1;
+            settings[setting_count++] = "all=off";
+        } else if (strcmp(argv[arg], "--set") == 0 && arg + 1 < argc) {
+            settings[setting_count++] = argv[++arg];
+        } else if (strcmp(argv[arg], "--set-at") == 0 && arg + 1 < argc) {
+            settings_at[setting_at_count++] = argv[++arg];
+        } else if (strcmp(argv[arg], "--settings") == 0 && arg + 1 < argc) {
+            settings_file = argv[++arg];
+        } else if (strcmp(argv[arg], "--list-settings") == 0) {
+            list_settings = 1;
         } else if (argv[arg][0] != '-' && !have_bin) {
             bin = argv[arg];
             have_bin = 1;
@@ -141,15 +165,27 @@ int main(int argc, char** argv) {
     }
     if (replay
         && (stop_at || stop_at_main || taps || step_count || battle_wait || battle_auto || battle_deploy
-            || world_formation || frames)) {
+            || world_formation || frames || setting_at_count)) {
         return usage(argv[0]);
     }
+    if (port_settings_read(settings_file) != 0) {
+        return 2;
+    }
+    for (i = 0; i < setting_count; i++) {
+        if (port_settings_set(settings[i]) != 0) {
+            return 2;
+        }
+    }
+    if (list_settings) {
+        port_settings_list();
+        return 0;
+    }
+    port_settings_report();
     if (!port_memory_init()) {
         return 2;
     }
     port_memory_add_game_code(port_game_code_start, port_game_code_end);
-    port_changes_set_all(original);
-    if (port_loader_start(bin, original, stderr) != 0) {
+    if (port_loader_start(bin, stderr) != 0) {
         return 2;
     }
     /* The trace comes from the emulator's OpenBIOS, which leaves 0 there. */
@@ -162,6 +198,11 @@ int main(int argc, char** argv) {
     }
     for (i = 0; i < step_count; i++) {
         if (port_run_add_step(steps[i]) != 0) {
+            return 2;
+        }
+    }
+    for (i = 0; i < setting_at_count; i++) {
+        if (port_run_add_setting(settings_at[i]) != 0) {
             return 2;
         }
     }

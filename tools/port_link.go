@@ -428,10 +428,12 @@ type portLink struct {
 
 // portChange is a function row an option changes: its index in
 // portLoaderRows' order and its name in the port, the jump's, to which each
-// version's copy adds its own ending.
+// version's copy adds its own ending, and its switch's place in
+// target/switches.yaml.
 type portChange struct {
-	row    int
-	native string
+	row      int
+	native   string
+	inSwitch int
 }
 
 // Kinds of calls whose bodies are not in the port yet, each a stop, for the
@@ -915,7 +917,14 @@ func portRowNatives(config *projectConfig, binder *portBinder, rows []portRow, p
 					gameMain = len(natives)
 				}
 				if changed[f] {
-					changes = append(changes, portChange{len(natives), native})
+					inSwitch := -1
+					if config.Switches != nil {
+						inSwitch = config.Switches.indexOfFunction(f.Name)
+					}
+					if inSwitch < 0 {
+						return nil, nil, 0, fmt.Errorf("%s %s: no switch of %s holds it", m.ID, f.Name, switchesPath)
+					}
+					changes = append(changes, portChange{len(natives), native, inSwitch})
 				}
 			case strings.HasPrefix(m.sourceOf(f), psyqLibraryDir):
 				native, _ = psyqBinding(f.Name, psyz)
@@ -932,7 +941,7 @@ func portRowNatives(config *projectConfig, binder *portBinder, rows []portRow, p
 // portNativeSource is link/native.c: the function of each row, which the
 // loader writes in the data words that hold a row's address
 // (port_loader_native), MAIN's main (port_game_main), the rows an option
-// changes, with both versions of each (port_changed_functions) and the jump
+// changes, with the switch and both versions of each (port_changed_functions) and the jump
 // that is the row's function, to the version the program picks
 // (port_changed_targets), and the marks around the game's code
 // (port_game_code_start and port_game_code_end). The jumps lie between the
@@ -942,8 +951,8 @@ func portNativeSource(prefix string, sections [3]string, natives []string, chang
 	out.WriteString("/* Written by make build EDITION=port from target/: the port's function of\n" +
 		" * each function row of target/, in its order (port_loader_native, 0 for a row\n" +
 		" * the port has no body for), MAIN's main, the rows an option changes with\n" +
-		" * their two versions and their jumps (changes.h), and the marks around the\n" +
-		" * game's code. */\n#include <stdint.h>\n\n#include \"changes.h\"\n#include \"loader.h\"\n#include \"program.h\"\n\n")
+		" * their switches, their two versions and their jumps (changes.h), and the\n" +
+		" * marks around the game's code. */\n#include <stdint.h>\n\n#include \"changes.h\"\n#include \"loader.h\"\n#include \"program.h\"\n\n")
 	declared := map[string]int{}
 	for _, native := range natives {
 		if _, ok := declared[native]; native != "" && !ok {
@@ -962,7 +971,7 @@ func portNativeSource(prefix string, sections [3]string, natives []string, chang
 	fmt.Fprintf(&out, "};\n\nuint32_t port_loader_native(int row) {\n"+
 		"    return row >= 0 && row < %d ? (uint32_t)(uintptr_t)natives[row] : 0;\n}\n\n", len(natives))
 	fmt.Fprintf(&out, "void (*const port_game_main)(void) = row_%d;\n\n", declared[natives[gameMain]])
-	targets, versions := "0", "{ -1, 0, 0 }" // C has no array of none
+	targets, versions := "0", "{ -1, 0, 0, 0 }" // C has no array of none
 	if len(changes) > 0 {
 		targets, versions = "", ""
 	}
@@ -970,7 +979,7 @@ func portNativeSource(prefix string, sections [3]string, natives []string, chang
 		fmt.Fprintf(&out, "void changed_%d(void) __asm__(%s);\nvoid original_%d(void) __asm__(%s);\n",
 			index, cStringLiteral(prefix+change.native+portChangedVersion), index, cStringLiteral(prefix+change.native+portOriginalVersion))
 		targets += fmt.Sprintf("\n    changed_%d,", index)
-		versions += fmt.Sprintf("\n    { %d, changed_%d, original_%d },", change.row, index, index)
+		versions += fmt.Sprintf("\n    { %d, %d, changed_%d, original_%d },", change.row, change.inSwitch, index, index)
 	}
 	fmt.Fprintf(&out, "\nconst int port_changed_function_count = %d;\n", len(changes))
 	fmt.Fprintf(&out, "const port_changed_function_t port_changed_functions[] = {%s\n};\n", versions)

@@ -9,12 +9,12 @@ import (
 func TestEditsReadAndWriteCanonically(t *testing.T) {
 	edits, err := parseEdits([]byte("# Data edits.\nedits:\n" +
 		"  - {file: EVENT/TEST.EVT, offset: 0x10, bytes: \"01 00\", option: FIX_BUGS, hash: 0123456789abcdef, why: \"second\"}\n" +
-		"  - {module: main, addr: 0x80010100, bytes: \"2A\", option: FIX_BUGS, why: first}\n"))
+		"  - {module: main, addr: 0x80010100, bytes: \"2A\", option: FIX_BUGS, switch: names, why: first}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := "# Data edits.\nedits:\n" +
-		"  - {module: main, addr: 0x80010100, bytes: \"2a\", option: FIX_BUGS, why: first}\n" +
+		"  - {module: main, addr: 0x80010100, bytes: \"2a\", option: FIX_BUGS, switch: names, why: first}\n" +
 		"  - {file: EVENT/TEST.EVT, offset: 0x10, bytes: \"01 00\", option: FIX_BUGS, hash: 0123456789abcdef, why: second}\n"
 	if got := string(renderEdits(edits)); got != want {
 		t.Fatalf("canonical form:\n%s", got)

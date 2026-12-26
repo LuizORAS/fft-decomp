@@ -159,8 +159,10 @@ jobs:
   # code, a jump into the PS1's RAM and a thread past the end of its stack,
   # which stop it with status 3; the test of the port's C of the game's
   # assembly and of the libraries' C it compiles; the loader test over its
-  # synthetic disc; and the program over that disc, which must reach the
-  # game's main and stop there with status 4 (--stop-at-main).
+  # synthetic disc; the program's settings, a group turned off by the file
+  # beside it and one of its switches back on by the command line; and the
+  # program over that disc, which must reach the game's main and stop there
+  # with status 4 (--stop-at-main).
   port-windows:
     needs: port
     runs-on: windows-latest
@@ -192,5 +194,9 @@ jobs:
           run 3 "^port: an access past the end of a stack of the game's code" stack.out ./fft_memory_test.exe stack
           run 0 '^twin test: passed' twins.out ./fft_twin_test.exe
           run 0 '^loader test: passed' loader.out ./fft_loader_test.exe test
+          printf 'difficulty = off\r\n' > settings.txt
+          run 0 '^ai-long-range = off' settings.out ./fft_port.exe --set ai-blood-suck=on --list-settings
+          run 0 '^ai-blood-suck = on' settings.out ./fft_port.exe --set ai-blood-suck=on --list-settings
+          rm settings.txt
           run 4 "^port: the game reaches its main, where --stop-at-main stops it" program.out \
             ./fft_port.exe --stop-at-main test/loader_synthetic.bin

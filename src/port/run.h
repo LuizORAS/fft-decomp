@@ -3,8 +3,9 @@
 /* A run's script, from the program's options (main.c): the function where it
  * stops, the frames the game may show, the buttons it taps on the first pad,
  * as the emulator's runs tap them (tools/emulator.lua), the steps of a route
- * as the smoke's sessions take them (tools/smoke.lua), and the files where it
- * writes the picture the TV shows. */
+ * as the smoke's sessions take them (tools/smoke.lua), the settings it changes
+ * while the game runs, and the files where it writes the picture the TV
+ * shows. */
 
 /* Stops the program where the game calls the function `name`, a function
  * row's name or MODULE.NAME, with status 4 (port_trap). Returns 0, or -1 when
@@ -45,6 +46,13 @@ int port_run_add_step(const char* step);
  * its number from 01. */
 void port_run_set_shots(const char* dir);
 
+/* Changes a setting while the game runs: `text` is WHEN:NAME=on or
+ * WHEN:NAME=off, where WHEN is a frame's number, or stepN for the end of the
+ * route's step N, after its picture, and the rest a setting as
+ * port_settings_set takes it (settings.h). Returns 0, or -1 with the reason
+ * printed. */
+int port_run_add_setting(const char* text);
+
 /* On each turn of a player's unit the pad walks the turn menu to Wait and
  * chooses it, as the smoke's Orbonne session does. Returns 0, or -1 with the
  * reason printed when --battle-auto chose the turns already. */
@@ -61,7 +69,8 @@ void port_run_set_battle_deploy(void);
 
 /* Once the world map's cursor has been free for a second, the pad opens
  * WORLD's menu and chooses Formation, as the smoke's world map session does;
- * until then the step's taps close the map's messages. */
+ * until then the step's taps close the map's messages, and from the next step
+ * on they go on as each step says. */
 void port_run_set_world_formation(void);
 
 /* The battle's first effect request plays the effect of `ability`, an id as

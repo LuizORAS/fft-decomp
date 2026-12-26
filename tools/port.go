@@ -306,12 +306,13 @@ func (config *projectConfig) portChangedSources(sources []string) []string {
 // project includes: the edition's options, the sources it compiles, those of
 // them it also compiles as the original game has them (portChangedSources) and
 // the ones target/port.yaml lists, as paths from the repository root, and the
-// loader's table beside it.
+// loader's table and the switches beside it.
 func portSourcesCMake(edition *buildEdition, compiled, changed, pending []string) []byte {
 	var out bytes.Buffer
 	fmt.Fprintf(&out, "# Written by make build EDITION=%s from target/.\n", edition.Name)
 	fmt.Fprintf(&out, "set(FFT_PORT_OPTIONS %s)\n", strings.Join(edition.Options, " "))
 	fmt.Fprintf(&out, "set(FFT_PORT_LOADER_TABLE ${CMAKE_CURRENT_LIST_DIR}/%s)\n", portLoaderTableName)
+	fmt.Fprintf(&out, "set(FFT_PORT_SWITCHES ${CMAKE_CURRENT_LIST_DIR}/%s)\n", portSwitchesName)
 	for _, list := range []struct {
 		name    string
 		sources []string
@@ -391,6 +392,13 @@ func (p project) buildPort(config *projectConfig, edition *buildEdition, targets
 	if err := writeFileIfChanged(filepath.Join(out, portLoaderTableName), table); err != nil {
 		return err
 	}
+	switches, err := portSwitchesTable(config, edition)
+	if err != nil {
+		return err
+	}
+	if err := writeFileIfChanged(filepath.Join(out, portSwitchesName), switches); err != nil {
+		return err
+	}
 	jobs, err := toolJobs()
 	if err != nil {
 		return err
@@ -400,6 +408,10 @@ func (p project) buildPort(config *projectConfig, edition *buildEdition, targets
 	fmt.Printf("port: the loader's table (%s): %d modules, %d function rows, %d function words (%d more in Psy-Q's own tables, which PSY-Z replaces), %d data edits of %s, %d disc files\n",
 		p.relative(filepath.Join(out, portLoaderTableName)), counts.modules, counts.rows, counts.words, counts.psyq, counts.edits,
 		strings.Join(edition.Options, " "), counts.files)
+	if config.Switches != nil {
+		fmt.Printf("port: %d switches in %d groups (%s) turn the changed functions and the data edits on and off at run time\n",
+			len(config.Switches.Switches), len(config.Switches.Groups), switchesPath)
+	}
 	for _, target := range targets {
 		dir := filepath.Join(out, target)
 		// The program's files that bindPort writes after the build are the
@@ -469,7 +481,7 @@ func (p project) buildPort(config *projectConfig, edition *buildEdition, targets
 		if err := p.testPortLoader(dir, target, jobs); err != nil {
 			return err
 		}
-		if err := p.testPortProgram(dir, target, p.portTitleReference(config, edition), p.portOriginalTitleReference()); err != nil {
+		if err := p.testPortProgram(config, dir, target, p.portTitleReference(config, edition), p.portOriginalTitleReference()); err != nil {
 			return err
 		}
 	}

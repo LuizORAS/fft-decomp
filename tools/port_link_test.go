@@ -230,7 +230,7 @@ func TestReadArchiveSymbolsTakesTheIndexsCNames(t *testing.T) {
 func TestPortNativeSourceGivesEachRowItsFunction(t *testing.T) {
 	sections := portGameSections(false)
 	native := string(portNativeSource("", sections, []string{"battle_helper", "", "main.main", "battle_helper"},
-		[]portChange{{0, "battle_helper"}}, 2))
+		[]portChange{{0, "battle_helper", 5}}, 2))
 	for _, want := range []string{
 		"void row_0(void) __asm__(\"battle_helper\");\nvoid row_1(void) __asm__(\"main.main\");\n",
 		"static void (*const natives[4])(void) = {\n    row_0,\n    0,\n    row_1,\n    row_0,\n};\n",
@@ -239,7 +239,7 @@ func TestPortNativeSourceGivesEachRowItsFunction(t *testing.T) {
 		"\".pushsection .text.sorted.fft_game_0,\\\"ax\\\",@progbits\\n\"\n        \".globl port_game_code_start\\n\"",
 		"\".pushsection .text.sorted.fft_game_2,\\\"ax\\\",@progbits\\n\"",
 		"void changed_0(void) __asm__(\"battle_helper.changed\");\nvoid original_0(void) __asm__(\"battle_helper.original\");\n",
-		"const int port_changed_function_count = 1;\nconst port_changed_function_t port_changed_functions[] = {\n    { 0, changed_0, original_0 },\n};\n",
+		"const int port_changed_function_count = 1;\nconst port_changed_function_t port_changed_functions[] = {\n    { 0, 5, changed_0, original_0 },\n};\n",
 		"void (*port_changed_targets[])(void) = {\n    changed_0,\n};\n",
 		"\"battle_helper:\\n\"\n        \"jmp *port_changed_targets+0\\n\"\n        \".popsection\\n\");",
 	} {

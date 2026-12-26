@@ -2,7 +2,8 @@
 // takes make smoke's route, a new game to the save it writes on a memory card
 // image, then Continue from that save through Gariland to the world map's
 // formation screen, and compares each step's picture with the emulator's of
-// the same checkpoint.
+// the same checkpoint. It then leaves the formation, turns off a change of
+// the Developer's Cut that shows there and opens it again.
 package main
 
 import (
@@ -32,13 +33,21 @@ const portRouteSave = "BASCUS-94221"
 // A step of the route (the program's --step): the function the game calls,
 // the buttons tapped until then, the frames after, and the emulator's
 // picture of the same checkpoint (a file of the session's directory under
-// make smoke's), which must be the same pixel for pixel when same is set.
+// make smoke's), which must be the same pixel for pixel when same is set;
+// lastColumn, what the picture's last column must show, or "".
 type portRouteStep struct {
 	function, buttons string
 	frames            int
 	shot              string
 	same              bool
+	lastColumn        string
 }
+
+// What a picture's last column shows.
+const (
+	portColumnDrawn = "drawn"
+	portColumnBlack = "black"
+)
 
 // A session of make smoke, as far as the port goes: the program's options
 // and its limit in frames.
@@ -57,24 +66,30 @@ type portRouteSession struct {
 // then on the world map opens WORLD's menu and chooses Formation. The title
 // and the first battle's start are the same as the emulator's; the other
 // pictures show the screens the timing moves, as the port's CD loads faster
-// and its battles part from the emulator's.
+// and its battles part from the emulator's. The last two steps are the
+// port's own: Cross leaves the formation for WORLD's menu, where the switch
+// full-screen-width goes off (--set-at, as step 6 ends), and Circle opens it
+// again. Its last column, which the first opening draws, must then be black,
+// as the original game leaves it: the change is turned while the game runs.
 var portRouteSessions = []portRouteSession{
 	{"new-game", 60000, []string{"--battle-wait", "--battle-effect", "0x004"}, []portRouteStep{
-		{"opening.open_title_update_menu", "start", 90, "01-title.png", true},
-		{"world.world_name_run_entry_screen", "start", 60, "02-new-game-WORLD-name-entry-run-by-OPEN.png", false},
-		{"world.world_name_run_confirmation_menu", "start", 0, "", false},
-		{"battle.battle_state_run_game_loop", "circle,start", 240, "04-first-battle-BATTLE-main-loop.png", true},
-		{"effect-e004.effect_update_polar_mesh", "circle", 8, "05-effect-code.png", false},
-		{"event-card.card_save_run_menu", "circle", 60, "06-overlay-menu-CARD-OUT-save-screen.png", false},
-		{"event-card.card_file_write_buffer", "circle", 0, "", false},
-		{"", "", 630, "07-save-written.png", false},
+		{"opening.open_title_update_menu", "start", 90, "01-title.png", true, ""},
+		{"world.world_name_run_entry_screen", "start", 60, "02-new-game-WORLD-name-entry-run-by-OPEN.png", false, ""},
+		{"world.world_name_run_confirmation_menu", "start", 0, "", false, ""},
+		{"battle.battle_state_run_game_loop", "circle,start", 240, "04-first-battle-BATTLE-main-loop.png", true, ""},
+		{"effect-e004.effect_update_polar_mesh", "circle", 8, "05-effect-code.png", false, ""},
+		{"event-card.card_save_run_menu", "circle", 60, "06-overlay-menu-CARD-OUT-save-screen.png", false, ""},
+		{"event-card.card_file_write_buffer", "circle", 0, "", false, ""},
+		{"", "", 630, "07-save-written.png", false, ""},
 	}},
-	{"world-map", 80000, []string{"--battle-deploy", "--battle-auto", "--world-formation"}, []portRouteStep{
-		{"opening.open_title_update_menu", "start", 90, "01-title.png", true},
-		{"world.world_card_run_menu_screen", "down,start", 60, "02-continue-WORLD-card-screen-run-by-OPEN.png", false},
-		{"event-attack.attack_deploy_run_screen", "circle", 90, "03-overlay-menu-ATTACK-OUT-deployment.png", false},
-		{"wldcore.wldcore_entrypoint", "circle", 300, "04-world-map-WLDCORE.png", false},
-		{"world.world_formation_run_screen", "circle", 90, "05-WORLD-menu-formation-screen.png", false},
+	{"world-map", 80000, []string{"--battle-deploy", "--battle-auto", "--world-formation", "--set-at", "step6:full-screen-width=off"}, []portRouteStep{
+		{"opening.open_title_update_menu", "start", 90, "01-title.png", true, ""},
+		{"world.world_card_run_menu_screen", "down,start", 60, "02-continue-WORLD-card-screen-run-by-OPEN.png", false, ""},
+		{"event-attack.attack_deploy_run_screen", "circle", 90, "03-overlay-menu-ATTACK-OUT-deployment.png", false, ""},
+		{"wldcore.wldcore_entrypoint", "circle", 300, "04-world-map-WLDCORE.png", false, ""},
+		{"world.world_formation_run_screen", "circle", 90, "05-WORLD-menu-formation-screen.png", false, portColumnDrawn},
+		{"world.world_menu_hide_world_map", "cross", 60, "", false, ""},
+		{"world.world_formation_run_screen", "circle", 90, "", false, portColumnBlack},
 	}},
 }
 
@@ -121,7 +136,7 @@ func (p project) portRouteCommand(args []string) error {
 		if err := os.MkdirAll(shots, 0o755); err != nil {
 			return err
 		}
-		run := append([]string{"--frames", strconv.Itoa(session.frames), "--card1", card, "--shots", shots}, session.args...)
+		run := append([]string{portSettingsReset, portSettingsAllOn, "--frames", strconv.Itoa(session.frames), "--card1", card, "--shots", shots}, session.args...)
 		for _, step := range session.steps {
 			run = append(run, "--step", fmt.Sprintf("%s:%s:%d", step.function, step.buttons, step.frames))
 		}
@@ -182,6 +197,17 @@ func (p project) portRouteCommand(args []string) error {
 						compared = ", the emulator's " + step.shot + " pixel for pixel"
 					}
 				}
+			}
+			if step.lastColumn != "" {
+				drawn, height, err := portLastColumn(shot)
+				if err != nil {
+					return err
+				}
+				if (drawn > 0) != (step.lastColumn == portColumnDrawn) {
+					return fmt.Errorf("port-route %s: step %d's picture %s has %d of %d pixels of its last column drawn, and it must be %s",
+						session.name, i+1, p.relative(shot), drawn, height, step.lastColumn)
+				}
+				compared += fmt.Sprintf("; its last column is %s (%d of %d pixels)", step.lastColumn, drawn, height)
 			}
 			fmt.Printf("port-route %s: step %d, %s: %s%s\n", session.name, i+1, what, p.relative(shot), compared)
 		}

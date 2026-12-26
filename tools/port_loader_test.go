@@ -56,9 +56,11 @@ func portLoaderTestConfig() *projectConfig {
 			{LBA: 29, File: "OPEN/FFTST.STR", Size: size(2336*3 + 1), Type: "mixed"},
 		}},
 		Edits: &editsFile{Edits: []dataEdit{
-			{Module: "battle", Addr: 0x80067200, Bytes: []byte{1, 2}, Option: "FIX_BUGS", Hash: hash},
-			{File: "EVENT/TEST.BIN", Offset: 0x10, Bytes: []byte{3}, Option: "IMPROVEMENTS", Hash: hash},
+			{Module: "battle", Addr: 0x80067200, Bytes: []byte{1, 2}, Option: "FIX_BUGS", Switch: "names", Hash: hash},
+			{File: "EVENT/TEST.BIN", Offset: 0x10, Bytes: []byte{3}, Option: "IMPROVEMENTS", Switch: "names", Hash: hash},
 		}},
+		Switches: &switchesFile{Groups: []switchGroup{{"screens", "Screens"}},
+			Switches: []changeSwitch{{Name: "other", Group: "screens", When: "now"}, {Name: "names", Group: "screens", When: "load"}}},
 	}
 }
 
@@ -94,7 +96,7 @@ func TestPortLoaderTable(t *testing.T) {
 		// The FIX_BUGS edit, in BATTLE's file at its offset; the
 		// IMPROVEMENTS edit is not the edition's.
 		"static const uint8_t edit_0[] = {0x01, 0x02};",
-		`{"BATTLE.BIN", 0x200, 2, edit_0, ` + hash + `, "FIX_BUGS", "battle 0x80067200"},`,
+		`{"BATTLE.BIN", 0x200, 2, edit_0, ` + hash + `, "FIX_BUGS", "battle 0x80067200", 1},`,
 		"const int port_loader_edit_count = 1;",
 		// The files: a module's size from its module, a mixed file's in
 		// 2048-byte sectors.
@@ -109,6 +111,11 @@ func TestPortLoaderTable(t *testing.T) {
 		t.Fatalf("a word that is no function word:\n%s", text)
 	}
 
+	config.Edits.Edits[0].Switch = "none"
+	if _, _, err := portLoaderTable(config, &buildEdition{Name: "port", Options: []string{"FIX_BUGS"}}); err == nil || !strings.Contains(err.Error(), "the edit at battle 0x80067200 names no switch") {
+		t.Fatalf("an edit without a switch: %v", err)
+	}
+	config = portLoaderTestConfig()
 	config.Modules[1].Functions[0].Hash = ""
 	if _, _, err := portLoaderTable(config, &buildEdition{Name: "port"}); err == nil || !strings.Contains(err.Error(), "battle battle_a has no hash") {
 		t.Fatalf("a row without a hash: %v", err)

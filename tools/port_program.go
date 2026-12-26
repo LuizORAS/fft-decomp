@@ -30,6 +30,14 @@ const portProgramName = "fft_port"
 // main.
 const portGameStarts = "port: the game's main starts"
 
+// portSettingsReset and portSettingsAllOn, first among a run's options, put
+// every change of the Developer's Cut on, whatever a settings.txt beside the
+// program says.
+const (
+	portSettingsReset = "--set"
+	portSettingsAllOn = portSwitchAll + "=on"
+)
+
 // portStopsAtMain is the line the program stops with in place of
 // portGameStarts when it is given --stop-at-main.
 const portStopsAtMain = "port: the game reaches its main, where --stop-at-main stops it"
@@ -116,6 +124,27 @@ func portShotDifference(file, reference string) (int, error) {
 		}
 	}
 	return differ, nil
+}
+
+// portLastColumn counts the pixels of a picture's last column that are not
+// black, and all of them.
+func portLastColumn(file string) (drawn, height int, err error) {
+	in, err := os.Open(file)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer in.Close()
+	picture, _, err := image.Decode(in)
+	if err != nil {
+		return 0, 0, fmt.Errorf("%s: %w", file, err)
+	}
+	bounds := picture.Bounds()
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		if r, g, b, _ := picture.At(bounds.Max.X-1, y).RGBA(); r|g|b != 0 {
+			drawn++
+		}
+	}
+	return drawn, bounds.Dy(), nil
 }
 
 // checkPortProgram checks the program of dir. The PS1's RAM must not be
@@ -268,12 +297,16 @@ func readPEPortProgram(path string) (map[string]uint32, string, error) {
 // port's lines. At each stop on the title's menu the program writes the
 // picture the TV shows (--shot, title.png, title-start.png and
 // title-original.png in dir), which must equal the emulator's, reference or
-// for the original game's original, pixel for pixel when it is there.
-func (p project) testPortProgram(dir, target, reference, original string) error {
+// for the original game's original, pixel for pixel when it is there. Its
+// settings come first (testPortSettings).
+func (p project) testPortProgram(config *projectConfig, dir, target, reference, original string) error {
 	program := filepath.Join(dir, portProgramName)
 	if !portRunsHere(target) {
 		fmt.Printf("port %s: the program built (%s.exe), to run on its system\n", target, p.relative(program))
 		return nil
+	}
+	if err := p.testPortSettings(config, dir, target, program); err != nil {
+		return err
 	}
 	// A run's stop is the line that starts with stop and ends with stopEnd.
 	type programRun struct {
@@ -286,7 +319,7 @@ func (p project) testPortProgram(dir, target, reference, original string) error 
 	_, binErr := os.Stat(bin)
 	if binErr == nil {
 		title := func(shot string, args ...string) []string {
-			return append(append([]string{"--stop-at", portTitleFunction, "--frames", strconv.Itoa(portTitleFrames),
+			return append(append([]string{portSettingsReset, portSettingsAllOn, "--stop-at", portTitleFunction, "--frames", strconv.Itoa(portTitleFrames),
 				"--shot", shot}, args...), bin)
 		}
 		stop, stopEnd := "port: the game reaches "+portTitleFunction+" at frame ", ", where --stop-at stops it"

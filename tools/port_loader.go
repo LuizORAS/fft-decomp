@@ -2,12 +2,12 @@
 // from target/ and tests the loader. The loader reads the player's disc,
 // loads MAIN, and gives each sector of the disc with the port's changes:
 // the native address in each data word that holds a function's, and the
-// data edits of the edition's options. The table says what it needs of the
-// original disc, without its bytes: each file's place and size, each
-// module's sha256 and load address, each function row with its hash (the
-// rows' order is the one port_loader_native takes), the function words and
-// the edits with the hashes of the bytes they replace
-// (build/<edition>/loader_table.c, src/port/loader_table.h).
+// data edits of the edition's options whose switches are on. The table says
+// what it needs of the original disc, without its bytes: each file's place
+// and size, each module's sha256 and load address, each function row with its
+// hash (the rows' order is the one port_loader_native takes), the function
+// words and the edits with the hashes of the bytes they replace and their
+// switches (build/<edition>/loader_table.c, src/port/loader_table.h).
 package main
 
 import (
@@ -213,9 +213,16 @@ func portLoaderTable(config *projectConfig, edition *buildEdition) ([]byte, port
 			if err != nil {
 				return nil, counts, err
 			}
+			inSwitch := -1
+			if config.Switches != nil {
+				inSwitch = config.Switches.index(e.Switch)
+			}
+			if inSwitch < 0 {
+				return nil, counts, fmt.Errorf("the edit at %s names no switch of %s", e.where(), switchesPath)
+			}
 			fmt.Fprintf(&out, "static const uint8_t edit_%d[] = %s;\n", editCount, cByteList(e.Bytes))
-			fmt.Fprintf(&edits, "    {%s, 0x%x, %d, edit_%d, %s, %s, %s},\n", cStringLiteral(file), offset, len(e.Bytes), editCount, hash,
-				cStringLiteral(e.Option), cStringLiteral(e.where()))
+			fmt.Fprintf(&edits, "    {%s, 0x%x, %d, edit_%d, %s, %s, %s, %d},\n", cStringLiteral(file), offset, len(e.Bytes), editCount, hash,
+				cStringLiteral(e.Option), cStringLiteral(e.where()), inSwitch)
 			editCount++
 		}
 	}

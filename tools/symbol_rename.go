@@ -871,6 +871,15 @@ func renameConfigFunction(config *projectConfig, oldName, newName string) (strin
 			}
 		}
 	}
+	if config.Switches != nil {
+		for _, s := range config.Switches.Switches {
+			for index := range s.Functions {
+				if s.Functions[index] == oldName {
+					s.Functions[index] = newName
+				}
+			}
+		}
+	}
 	renameConfigReferences(config, oldName, newName)
 	return from, to, nil
 }

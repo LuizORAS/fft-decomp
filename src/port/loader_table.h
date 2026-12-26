@@ -59,6 +59,7 @@ typedef struct port_loader_edit {
     uint8_t hash[8];
     const char* option;
     const char* where; /* as target/edits.yaml places it */
+    int switch_index;  /* the switch that applies it, in port_switches (changes.h) */
 } port_loader_edit_t;
 
 /* A file of the original disc: its first sector and the size its record

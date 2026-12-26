@@ -6,7 +6,9 @@
  * with a file the original lacks and a module's record 4 bytes longer; and,
  * given BIN, the player's disc, which must be the original.
  * Each disc must come out of the loader as the test expects it, sector by
- * sector, and MAIN in the PS1's RAM.
+ * sector, and MAIN in the PS1's RAM, with the switches of the Developer's
+ * Cut's changes on and off; over BIN, each switch must turn its own data edits
+ * and no other, from the next read of their files.
  *
  *   fft_loader_test DIR [BIN]
  */
@@ -16,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "changes.h"
 #include "disc.h"
 #include "loader.h"
 #include "loader_table.h"
@@ -45,6 +48,18 @@ static void fail(const char* format, ...) {
  * a body. */
 uint32_t port_loader_native(int row) {
     return row % 7 == 0 ? 0 : 0x40000000u + (uint32_t)row * 16;
+}
+
+/* The changed functions, which the program's test turns (testPortSettings in tools/): none here. */
+const port_changed_function_t port_changed_functions[] = { { 0, 0, NULL, NULL } };
+const int port_changed_function_count = 0;
+void (*port_changed_targets[])(void) = { NULL };
+
+/* Turns a switch, a group or all. */
+static void turn(const char* name, int on) {
+    if (port_changes_set(name, on) != 0) {
+        fail("no switch, no group and not all: %s", name);
+    }
 }
 
 static uint32_t le32(const uint8_t* bytes) {
@@ -166,7 +181,7 @@ static void expect_words(int module, uint8_t* image, uint32_t size, port_loader_
 }
 
 /* Applies to image, the file path as the disc holds it, the edits whose
- * original bytes it holds, and counts them. */
+ * original bytes it holds and whose switch is on, and counts them, on or off. */
 static void expect_edits(const char* path, uint8_t* image, uint32_t size, port_loader_summary_t* counts) {
     int index;
 
@@ -186,8 +201,10 @@ static void expect_edits(const char* path, uint8_t* image, uint32_t size, port_l
             counts->edits_skipped++;
             continue;
         }
-        counts->edits_applied++;
-        memcpy(image + edit->offset, edit->bytes, edit->length);
+        counts->edits_ready++;
+        if (port_switch_on[edit->switch_index]) {
+            memcpy(image + edit->offset, edit->bytes, edit->length);
+        }
     }
 }
 
@@ -265,7 +282,7 @@ static int same_counts(const char* what, const port_loader_summary_t* want) {
         { "words without a body", offsetof(port_loader_summary_t, words_without_body) },
         { "words unknown", offsetof(port_loader_summary_t, words_unknown) },
         { "words followed", offsetof(port_loader_summary_t, words_followed) },
-        { "edits applied", offsetof(port_loader_summary_t, edits_applied) },
+        { "edits ready", offsetof(port_loader_summary_t, edits_ready) },
         { "edits skipped", offsetof(port_loader_summary_t, edits_skipped) },
     };
     const port_loader_summary_t* got = port_loader_summary();
@@ -577,15 +594,16 @@ static void expect_rows(int module, const uint8_t* image, port_loader_summary_t*
     }
 }
 
-/* Starts the loader over the synthetic disc and compares its counts, each
- * module and MAIN in RAM with what the test expects. */
+/* Starts the loader over the synthetic disc, with every switch on or off, and
+ * compares its counts, each module and MAIN in RAM with what the test
+ * expects. */
 static void check_synthetic(
-    const char* path, const char* report_path, uint8_t** images, const port_loader_summary_t* want, int original) {
-    const char* what = original ? "the synthetic disc as the original game" : "the synthetic disc";
+    const char* path, const char* report_path, uint8_t** images, const port_loader_summary_t* want, int on) {
+    const char* what = on ? "the synthetic disc" : "the synthetic disc, every switch off";
     FILE* report = fopen(report_path, "w");
     int index;
 
-    if (report == NULL || port_loader_start(path, original, report) != 0) {
+    if (report == NULL || port_loader_start(path, report) != 0) {
         fail("the loader refuses %s, %s", what, path);
     } else if (same_counts(what, want)) {
         for (index = 0; index < port_loader_module_count; index++) {
@@ -604,13 +622,13 @@ static void check_synthetic(
     port_disc_close();
 }
 
-/* The synthetic disc through the loader twice: as the original game, without
- * the edits, then with them. */
+/* The synthetic disc through the loader twice: with every switch off, then on,
+ * which applies the edits that replace zeros. */
 static void test_synthetic(const char* dir) {
     char path[1024];
     char report_path[1024];
     port_loader_summary_t want;
-    port_loader_summary_t want_original;
+    port_loader_summary_t counted;
     uint32_t* file_lba = calloc((size_t)port_loader_module_count, sizeof(uint32_t));
     uint8_t** images;
     int index;
@@ -626,19 +644,23 @@ static void test_synthetic(const char* dir) {
         expect_rows(index, images[index], &want);
         expect_words(index, images[index], port_loader_modules[index].size, &want);
     }
-    want_original = want;
-    want_original.edits_skipped = 0; /* the loader looks at no edit */
-    check_synthetic(path, report_path, images, &want_original, 1);
+    turn("all", 0);
     for (index = 0; index < port_loader_module_count; index++) {
         expect_edits(port_loader_modules[index].file, images[index], port_loader_modules[index].size, &want);
     }
     check_synthetic(path, report_path, images, &want, 0);
+    turn("all", 1);
+    memset(&counted, 0, sizeof(counted));
+    for (index = 0; index < port_loader_module_count; index++) {
+        expect_edits(port_loader_modules[index].file, images[index], port_loader_modules[index].size, &counted);
+    }
+    check_synthetic(path, report_path, images, &want, 1);
     if (failures == 0) {
         printf("loader test: a synthetic disc of the %d modules and one file more: %d files missing, %d added, %d "
                "moved, %d resized; %d function words hold the port's function, %d wait for a body, %d name another, "
-               "%d name none\n",
+               "%d name none; %d data edits follow their switches\n",
             port_loader_module_count, want.files_missing, want.files_added, want.files_moved, want.files_resized,
-            want.words_native, want.words_without_body, want.words_followed, want.words_unknown);
+            want.words_native, want.words_without_body, want.words_followed, want.words_unknown, want.edits_ready);
     }
     for (index = 0; index < port_loader_module_count; index++) {
         free(images[index]);
@@ -647,89 +669,199 @@ static void test_synthetic(const char* dir) {
     free(file_lba);
 }
 
-/* The player's disc, which must be the original: every module comes out of
- * the loader with the port's functions in its words and the edits in its
- * bytes, as does each file an edit changes; with original set, without the
- * edits. */
-static void test_original(const char* bin, int original) {
+/* The module whose file is path, or -1. */
+static int module_of(const char* path) {
+    int module;
+
+    for (module = 0; module < port_loader_module_count; module++) {
+        if (strcmp(port_loader_modules[module].file, path) == 0) {
+            return module;
+        }
+    }
+    return -1;
+}
+
+/* A file of the player's disc as the loader should give it with the switches
+ * as they stand, or NULL. */
+static uint8_t* expect_file(const char* bin, const port_disc_file_t* file, port_loader_summary_t* counts) {
+    int module = module_of(file->path);
+    uint8_t* image = malloc((size_t)(sectors_of(file->size) + 1) * PORT_DISC_DATA_BYTES);
+
+    if (image == NULL || port_disc_read(file->lba, sectors_of(file->size), image) != 0) {
+        fail("%s: %s cannot be read", bin, file->path);
+        free(image);
+        return NULL;
+    }
+    if (module >= 0) {
+        expect_words(module, image, file->size, counts);
+    }
+    expect_edits(file->path, image, file->size, counts);
+    return image;
+}
+
+/* The next file an edit changes after *edit, which moves to it, or NULL: each
+ * file once, at its first edit. */
+static const port_disc_file_t* next_edited_file(const char* bin, int* edit) {
+    while (++*edit < port_loader_edit_count) {
+        const char* path = port_loader_edits[*edit].file;
+        const port_disc_file_t* file = port_disc_find(path);
+        int earlier = 0;
+
+        while (earlier < *edit && strcmp(port_loader_edits[earlier].file, path) != 0) {
+            earlier++;
+        }
+        if (earlier < *edit) {
+            continue;
+        }
+        if (file != NULL) {
+            return file;
+        }
+        fail("%s: %s is missing", bin, path);
+    }
+    return NULL;
+}
+
+/* The player's disc, which must be the original, with every switch on or off:
+ * every module comes out of the loader with the port's functions in its words
+ * and, on, the edits in its bytes, as does each other file an edit changes. */
+static void test_original(const char* bin, int on) {
+    const port_disc_file_t* file;
     port_loader_summary_t want;
-    int index;
+    int index, edit = -1;
 
     memset(&want, 0, sizeof(want));
-    if (port_loader_start(bin, original, stdout) != 0) {
+    turn("all", on);
+    if (port_loader_start(bin, stdout) != 0) {
         fail("the loader refuses %s", bin);
         return;
     }
     for (index = 0; index < port_loader_module_count; index++) {
         const port_loader_module_t* m = &port_loader_modules[index];
-        const port_disc_file_t* file = port_disc_find(m->file);
         uint8_t* image;
+        file = port_disc_find(m->file);
         if (file == NULL || file->size != m->size) {
             fail("%s: %s is missing or of another size", bin, m->file);
             continue;
         }
-        image = malloc((size_t)(sectors_of(file->size) + 1) * PORT_DISC_DATA_BYTES);
-        if (image == NULL || port_disc_read(file->lba, sectors_of(file->size), image) != 0) {
-            fail("%s: %s cannot be read", bin, m->file);
-            free(image);
-            continue;
-        }
-        expect_words(index, image, file->size, &want);
-        if (!original) {
-            expect_edits(m->file, image, file->size, &want);
-        }
-        compare_file(bin, file, image);
-        if (index == port_loader_main) {
-            compare_main(bin, image, file->size);
+        image = expect_file(bin, file, &want);
+        if (image != NULL) {
+            compare_file(bin, file, image);
+            if (index == port_loader_main) {
+                compare_main(bin, image, file->size);
+            }
         }
         free(image);
     }
-    /* Each other file an edit changes, once. */
-    for (index = 0; index < port_loader_edit_count; index++) {
-        const char* path = port_loader_edits[index].file;
-        const port_disc_file_t* file = port_disc_find(path);
-        int earlier = 0;
-        int module = 0;
-        uint8_t* image;
-
-        while (earlier < index && strcmp(port_loader_edits[earlier].file, path) != 0) {
-            earlier++;
+    while ((file = next_edited_file(bin, &edit)) != NULL) {
+        uint8_t* image = module_of(file->path) < 0 ? expect_file(bin, file, &want) : NULL;
+        if (image != NULL) {
+            compare_file(bin, file, image);
         }
-        while (module < port_loader_module_count && strcmp(port_loader_modules[module].file, path) != 0) {
-            module++;
-        }
-        if (earlier < index || module < port_loader_module_count) {
-            continue;
-        }
-        if (file == NULL) {
-            fail("%s: %s is missing", bin, path);
-            continue;
-        }
-        image = malloc((size_t)(sectors_of(file->size) + 1) * PORT_DISC_DATA_BYTES);
-        if (image == NULL || port_disc_read(file->lba, sectors_of(file->size), image) != 0) {
-            fail("%s: %s cannot be read", bin, path);
-            free(image);
-            continue;
-        }
-        if (!original) {
-            expect_edits(path, image, file->size, &want);
-        }
-        compare_file(bin, file, image);
         free(image);
     }
-    if (same_counts(bin, &want) && !original && want.edits_applied != port_loader_edit_count) {
-        fail("%s: %d of the %d edits apply", bin, want.edits_applied, port_loader_edit_count);
+    if (same_counts(bin, &want) && want.edits_ready != port_loader_edit_count) {
+        fail("%s: %d of the %d edits apply", bin, want.edits_ready, port_loader_edit_count);
     }
     if (want.words_unknown || want.words_followed) {
         fail("%s: function words that differ from the original's", bin);
     }
-    if (failures == 0 && original) {
-        printf("loader test: as the original game, each module and each file the edits change has the disc's own "
+    if (failures == 0 && !on) {
+        printf("loader test: with every switch off, each module and each file the edits change has the disc's own "
                "bytes, save the function words\n");
     } else if (failures == 0) {
         printf("loader test: %s is the original disc; through the loader each of its %d modules holds the port's "
                "function in %d function words (%d wait for a body), and its files the %d edits\n",
-            bin, port_loader_module_count, want.words_native, want.words_without_body, want.edits_applied);
+            bin, port_loader_module_count, want.words_native, want.words_without_body, want.edits_ready);
+    }
+}
+
+/* Reads each file an edit changes through the loader and compares it with what
+ * the switches give as they stand. */
+static void compare_edited_files(const char* what, const char* bin) {
+    const port_disc_file_t* file;
+    port_loader_summary_t counts;
+    int edit = -1;
+
+    memset(&counts, 0, sizeof(counts));
+    while ((file = next_edited_file(bin, &edit)) != NULL) {
+        uint8_t* image = expect_file(bin, file, &counts);
+        if (image != NULL) {
+            compare_file(what, file, image);
+        }
+        free(image);
+    }
+}
+
+/* The player's disc while it is in use, as test_original left it with every
+ * switch on: each switch that holds edits goes off, alone, and on again, and
+ * the files follow from their next read. */
+static void test_switches(const char* bin) {
+    char what[128];
+    int index, edit, turned = 0;
+
+    turn("all", 1);
+    for (index = 0; index < port_switch_count; index++) {
+        const char* name = port_switches[index].name;
+        for (edit = 0; edit < port_loader_edit_count && port_loader_edits[edit].switch_index != index; edit++) { }
+        if (edit == port_loader_edit_count) {
+            continue;
+        }
+        turned++;
+        turn(name, 0);
+        snprintf(what, sizeof(what), "%s off", name);
+        compare_edited_files(what, bin);
+        turn(name, 1);
+        snprintf(what, sizeof(what), "%s on again", name);
+        compare_edited_files(what, bin);
+    }
+    if (failures == 0) {
+        printf("loader test: %d switches hold data edits; each, off alone and on again, turns its own from the next "
+               "read of their files\n",
+            turned);
+    }
+}
+
+/* A read under way when the switches turn: it goes on with the edits it
+ * began with, to its end, and the next read has them as they turned. */
+static void test_read_under_way(const char* bin) {
+    const port_disc_file_t* file;
+    port_loader_summary_t counts;
+    uint8_t raw[PORT_DISC_RAW_BYTES];
+    int edit = -1, files = 0;
+
+    memset(&counts, 0, sizeof(counts));
+    turn("all", 1);
+    while ((file = next_edited_file(bin, &edit)) != NULL) {
+        uint8_t* image = expect_file(bin, file, &counts);
+        uint8_t* after;
+        uint32_t sector;
+
+        for (sector = 0; image != NULL && sector < sectors_of(file->size); sector++) {
+            uint32_t offset = sector * PORT_DISC_DATA_BYTES;
+            uint32_t length = file->size - offset < PORT_DISC_DATA_BYTES ? file->size - offset : PORT_DISC_DATA_BYTES;
+            if (sector == 1) {
+                turn("all", 0);
+            }
+            if (port_loader_sector(file->lba + sector, raw) != 0
+                || memcmp(raw + PORT_DISC_DATA_OFFSET, image + offset, length) != 0) {
+                fail("%s: sector %u of a read that began with every switch on does not have their edits", file->path,
+                    (unsigned)sector);
+            }
+        }
+        files += sectors_of(file->size) > 1;
+        turn("all", 0);
+        after = expect_file(bin, file, &counts);
+        if (after != NULL) {
+            compare_file("the read after the switches turned", file, after);
+        }
+        free(image);
+        free(after);
+        turn("all", 1);
+    }
+    if (failures == 0) {
+        printf("loader test: a read of each of the %d edited files of several sectors keeps the edits it began with "
+               "when the switches turn, and the next one has none\n",
+            files);
     }
 }
 
@@ -764,7 +896,7 @@ static void test_refusals(const char* dir) {
     }
     remove(path);
     snprintf(path, sizeof(path), "%s/loader_missing.bin", dir);
-    if (port_loader_start(path, 0, NULL) == 0) {
+    if (port_loader_start(path, NULL) == 0) {
         fail("the loader starts from %s, which is missing", path);
     }
 }
@@ -784,6 +916,8 @@ int main(int argc, char** argv) {
     if (argc == 3) {
         test_original(argv[2], 0);
         test_original(argv[2], 1);
+        test_switches(argv[2]);
+        test_read_under_way(argv[2]);
     }
     test_bios_words();
     if (failures != 0) {

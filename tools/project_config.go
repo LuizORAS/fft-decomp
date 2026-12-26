@@ -31,6 +31,7 @@ type projectConfig struct {
 	RAM      *ramMap       // target/ram.yaml; nil when the checkout has none
 	Editions *editionsFile // target/editions.yaml; nil when the checkout has none
 	Edits    *editsFile    // target/edits.yaml; nil when the checkout has none
+	Switches *switchesFile // target/switches.yaml; nil when the checkout has none
 	Port     *portFile     // target/port.yaml; nil when the checkout has none
 	byID     map[string]*moduleSpec
 	// discFiles are the layout's files by path, for the disc words.
@@ -478,6 +479,12 @@ func (p project) loadProjectConfig() (*projectConfig, error) {
 		}
 		if relative == editsPath {
 			if config.Edits, err = parseEdits(data); err != nil {
+				return nil, fmt.Errorf("%s: %w", relative, err)
+			}
+			continue
+		}
+		if relative == switchesPath {
+			if config.Switches, err = parseSwitches(data); err != nil {
 				return nil, fmt.Errorf("%s: %w", relative, err)
 			}
 			continue
@@ -996,6 +1003,9 @@ func renderConfigFiles(config *projectConfig) map[string][]byte {
 	if config.Edits != nil {
 		files[editsPath] = renderEdits(config.Edits)
 	}
+	if config.Switches != nil {
+		files[switchesPath] = renderSwitches(config.Switches)
+	}
 	if config.Port != nil {
 		files[portPath] = renderPort(config.Port)
 	}
@@ -1130,6 +1140,7 @@ func (p project) validateProjectConfig(config *projectConfig) error {
 		validateEditions(config.Editions, fail)
 	}
 	validateEdits(config, fail)
+	validateSwitches(config, fail)
 	validatePort(config, fail)
 	validatePortPsyqSources(config, fail)
 	validateFixedMarkers(config.Editions, quirks, fail)

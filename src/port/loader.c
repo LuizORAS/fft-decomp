@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "changes.h"
 #include "loader_table.h"
 #include "sha256.h"
 
@@ -29,13 +30,24 @@
 #define SEGMENT_BITS 3
 
 /* A change to the player's disc: length bytes of the pool at offset in the
- * user data of sector lba. */
+ * user data of sector lba, always there or, for a data edit, while the edit
+ * is on. */
+#define ALWAYS (-1)
 typedef struct patch {
     uint32_t lba;
     uint32_t offset;
     uint32_t length;
     uint32_t bytes;
+    int edit; /* in port_loader_edits, or ALWAYS */
 } patch_t;
+
+/* A file the data edits change: where it lies and the sector the read under
+ * way takes next. */
+typedef struct edited_file {
+    uint32_t lba;
+    uint32_t sectors;
+    uint32_t next;
+} edited_file_t;
 
 static patch_t* patches;
 static int patch_count;
@@ -43,6 +55,10 @@ static int patch_room;
 static uint8_t* pool;
 static uint32_t pool_used;
 static uint32_t pool_room;
+static edited_file_t* edited_files;
+static int edited_file_count;
+static int* edit_files; /* each edit's file in edited_files, or -1 when it is not applied */
+static int* edit_on;    /* whether the read under way of its file has it */
 static port_loader_summary_t summary;
 static FILE* report;
 static const char* disc_path;
@@ -83,7 +99,7 @@ static uint32_t* ram_word(uint32_t addr) {
 
 /* Adds the change of length bytes at offset in the file whose first sector
  * is lba, split at the sectors' ends. */
-static int add_patch(uint32_t lba, uint32_t offset, const uint8_t* bytes, uint32_t length) {
+static int add_patch(uint32_t lba, uint32_t offset, const uint8_t* bytes, uint32_t length, int edit) {
     while (length > 0) {
         uint32_t in_sector = offset % PORT_DISC_DATA_BYTES;
         uint32_t take = PORT_DISC_DATA_BYTES - in_sector;
@@ -118,6 +134,7 @@ static int add_patch(uint32_t lba, uint32_t offset, const uint8_t* bytes, uint32
         patches[patch_count].offset = in_sector;
         patches[patch_count].length = take;
         patches[patch_count].bytes = pool_used;
+        patches[patch_count].edit = edit;
         patch_count++;
         pool_used += take;
         bytes += take;
@@ -137,7 +154,27 @@ static int compare_patches(const void* a, const void* b) {
     return left->offset < right->offset ? -1 : left->offset > right->offset;
 }
 
-/* A sector of the player's disc, with the port's changes. */
+/* A read of sector lba: when it begins a read of a file the edits change (its
+ * first sector, or one that does not follow the last), each edit of the file
+ * takes its switch's state. The rest of the read keeps it, so a compressed
+ * text, whose edits lie in several sectors, never comes with some of them. */
+static void follow_switches(uint32_t lba) {
+    int file, edit;
+
+    for (file = 0; file < edited_file_count; file++) {
+        edited_file_t* f = &edited_files[file];
+        if (lba < f->lba || lba - f->lba >= f->sectors) {
+            continue;
+        }
+        for (edit = 0; (lba == f->lba || lba != f->next) && edit < port_loader_edit_count; edit++) {
+            if (edit_files[edit] == file) {
+                edit_on[edit] = port_switch_on[port_loader_edits[edit].switch_index];
+            }
+        }
+        f->next = lba + 1;
+    }
+}
+
 int port_loader_sector(uint32_t lba, uint8_t raw[PORT_DISC_RAW_BYTES]) {
     int low = 0;
     int high = patch_count;
@@ -145,6 +182,7 @@ int port_loader_sector(uint32_t lba, uint8_t raw[PORT_DISC_RAW_BYTES]) {
     if (port_disc_read_raw(lba, raw) != 0) {
         return -1;
     }
+    follow_switches(lba);
     while (low < high) {
         int middle = low + (high - low) / 2;
         if (patches[middle].lba < lba) {
@@ -154,7 +192,9 @@ int port_loader_sector(uint32_t lba, uint8_t raw[PORT_DISC_RAW_BYTES]) {
         }
     }
     for (; low < patch_count && patches[low].lba == lba; low++) {
-        memcpy(raw + PORT_DISC_DATA_OFFSET + patches[low].offset, pool + patches[low].bytes, patches[low].length);
+        if (patches[low].edit == ALWAYS || edit_on[patches[low].edit]) {
+            memcpy(raw + PORT_DISC_DATA_OFFSET + patches[low].offset, pool + patches[low].bytes, patches[low].length);
+        }
     }
     return 0;
 }
@@ -369,7 +409,7 @@ static int plan_words(const port_loader_module_t* m, const port_disc_file_t* fil
         out[1] = (uint8_t)(native >> 8);
         out[2] = (uint8_t)(native >> 16);
         out[3] = (uint8_t)(native >> 24);
-        if (add_patch(file->lba, offset, out, sizeof(out)) != 0) {
+        if (add_patch(file->lba, offset, out, sizeof(out), ALWAYS) != 0) {
             return -1;
         }
     }
@@ -402,16 +442,39 @@ static int plan_module(int module) {
     return result;
 }
 
-/* Plans each data edit whose file holds the original bytes it replaces. */
+/* The place in edited_files of a file an edit changes, added when it is not there yet. */
+static int edited_file(const port_disc_file_t* file) {
+    int index;
+
+    for (index = 0; index < edited_file_count; index++) {
+        if (edited_files[index].lba == file->lba) {
+            return index;
+        }
+    }
+    edited_files[index].lba = edited_files[index].next = file->lba;
+    edited_files[index].sectors = file_sectors(file);
+    edited_file_count++;
+    return index;
+}
+
+/* Plans each data edit whose file holds the original bytes it replaces, for
+ * its switch to apply. */
 static int plan_edits(void) {
     int index;
 
+    edited_files = calloc((size_t)port_loader_edit_count + 1, sizeof(*edited_files));
+    edit_files = calloc((size_t)port_loader_edit_count + 1, sizeof(*edit_files));
+    edit_on = calloc((size_t)port_loader_edit_count + 1, sizeof(*edit_on));
+    if (edited_files == NULL || edit_files == NULL || edit_on == NULL) {
+        return stop("out of memory");
+    }
     for (index = 0; index < port_loader_edit_count; index++) {
         const port_loader_edit_t* edit = &port_loader_edits[index];
         const port_disc_file_t* file = find_file(edit->file);
         uint8_t digest[32];
         uint8_t* original;
 
+        edit_files[index] = -1;
         if (file == NULL || edit->offset > file->size || file->size - edit->offset < edit->length) {
             summary.edits_skipped++;
             note("%s: the edit of %s at %s is not applied: %s", edit->file, edit->option, edit->where,
@@ -428,8 +491,9 @@ static int plan_edits(void) {
         }
         port_sha256(original, edit->length, digest);
         if (memcmp(digest, edit->hash, sizeof(edit->hash)) == 0) {
-            summary.edits_applied++;
-            if (add_patch(file->lba, edit->offset, edit->bytes, edit->length) != 0) {
+            summary.edits_ready++;
+            edit_files[index] = edited_file(file);
+            if (add_patch(file->lba, edit->offset, edit->bytes, edit->length, index) != 0) {
                 free(original);
                 return -1;
             }
@@ -527,17 +591,23 @@ void port_loader_set_bios_words(void) {
 }
 
 /* Opens the player's disc at bin, says on report what differs from the
- * original (nothing when report is NULL), plans the port's changes, the data
- * edits among them unless original is set, and loads MAIN; says on stderr why
- * it cannot. */
-int port_loader_start(const char* bin, int original, FILE* out) {
+ * original (nothing when report is NULL), plans the port's changes and loads
+ * MAIN; says on stderr why it cannot. */
+int port_loader_start(const char* bin, FILE* out) {
     int different;
+    int off = 0;
     int index;
 
     free(patches);
     free(pool);
+    free(edited_files);
+    free(edit_files);
+    free(edit_on);
     patches = NULL;
     pool = NULL;
+    edited_files = NULL;
+    edit_files = edit_on = NULL;
+    edited_file_count = 0;
     patch_count = patch_room = 0;
     pool_used = pool_room = 0;
     memset(&summary, 0, sizeof(summary));
@@ -554,7 +624,7 @@ int port_loader_start(const char* bin, int original, FILE* out) {
             return -1;
         }
     }
-    if (!original && plan_edits() != 0) {
+    if (plan_edits() != 0) {
         return -1;
     }
     qsort(patches, (size_t)patch_count, sizeof(*patches), compare_patches);
@@ -572,12 +642,11 @@ int port_loader_start(const char* bin, int original, FILE* out) {
          "another function than the original's",
         port_loader_word_count, summary.words_native, summary.words_without_body, summary.words_unknown,
         summary.words_followed);
-    if (original) {
-        note("%d data edits of %s: left out", port_loader_edit_count, port_loader_options);
-    } else {
-        note("%d data edits of %s: %d applied, %d skipped", port_loader_edit_count, port_loader_options,
-            summary.edits_applied, summary.edits_skipped);
+    for (index = 0; index < port_loader_edit_count; index++) {
+        off += edit_files[index] >= 0 && !port_switch_on[port_loader_edits[index].switch_index];
     }
+    note("%d data edits of %s: %d on, %d off, %d skipped", port_loader_edit_count, port_loader_options,
+        summary.edits_ready - off, off, summary.edits_skipped);
     return load_main();
 }
 
