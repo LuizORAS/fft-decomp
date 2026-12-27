@@ -26,8 +26,9 @@ typedef struct port_loader_summary {
     int words_without_body; /* function words whose function has no body in the port yet: they stay */
     int words_unknown;      /* function words that name no function: they stay */
     int words_followed;     /* function words that name another function than the original's */
-    int edits_ready;        /* data edits whose file holds the bytes they replace: their switch applies them */
-    int edits_skipped;
+    int edits_ready;        /* data edits their switch applies: the disc holds the bytes that each edit of the
+                             * switch in the same file replaces */
+    int edits_skipped;      /* the others */
 } port_loader_summary_t;
 
 /* The native address of the function of a row of the loader's table, or 0

@@ -457,54 +457,101 @@ static int edited_file(const port_disc_file_t* file) {
     return index;
 }
 
-/* Plans each data edit whose file holds the original bytes it replaces, for
- * its switch to apply. */
+/* Whether an edit's file holds the original bytes it replaces: *refusal is
+ * NULL when it does, or why the edit cannot apply. */
+static int check_edit(const port_loader_edit_t* edit, const char** refusal) {
+    const port_disc_file_t* file = find_file(edit->file);
+    uint8_t digest[32];
+    uint8_t* original;
+
+    *refusal = NULL;
+    if (file == NULL) {
+        *refusal = "the file is missing";
+        return 0;
+    }
+    if (edit->offset > file->size || file->size - edit->offset < edit->length) {
+        *refusal = "it runs past the file's end";
+        return 0;
+    }
+    original = malloc(edit->length);
+    if (original == NULL) {
+        return stop("out of memory");
+    }
+    if (read_range(file, edit->offset, edit->length, original) != 0) {
+        free(original);
+        return -1;
+    }
+    port_sha256(original, edit->length, digest);
+    if (memcmp(digest, edit->hash, sizeof(edit->hash)) != 0) {
+        *refusal = memcmp(original, edit->bytes, edit->length) == 0
+            ? "the disc already holds its bytes"
+            : "the bytes it replaces differ from the original's";
+    }
+    free(original);
+    return 0;
+}
+
+/* The first refused edit of the switch and the file of edit, or -1. */
+static int refused_with(const port_loader_edit_t* edit, const char* const* refusals) {
+    int index;
+
+    for (index = 0; index < port_loader_edit_count; index++) {
+        const port_loader_edit_t* other = &port_loader_edits[index];
+        if (refusals[index] != NULL && other->switch_index == edit->switch_index
+            && strcmp(other->file, edit->file) == 0) {
+            return index;
+        }
+    }
+    return -1;
+}
+
+/* Plans the data edits, for their switches to apply. The edits of a switch
+ * in one file apply all or none, since one can depend on another (a later
+ * back-reference of a compressed text on the text it copies): each one's
+ * original bytes must be there. */
 static int plan_edits(void) {
+    const char** refusals = calloc((size_t)port_loader_edit_count + 1, sizeof(*refusals));
     int index;
 
     edited_files = calloc((size_t)port_loader_edit_count + 1, sizeof(*edited_files));
     edit_files = calloc((size_t)port_loader_edit_count + 1, sizeof(*edit_files));
     edit_on = calloc((size_t)port_loader_edit_count + 1, sizeof(*edit_on));
-    if (edited_files == NULL || edit_files == NULL || edit_on == NULL) {
+    if (refusals == NULL || edited_files == NULL || edit_files == NULL || edit_on == NULL) {
+        free(refusals);
         return stop("out of memory");
     }
     for (index = 0; index < port_loader_edit_count; index++) {
-        const port_loader_edit_t* edit = &port_loader_edits[index];
-        const port_disc_file_t* file = find_file(edit->file);
-        uint8_t digest[32];
-        uint8_t* original;
-
-        edit_files[index] = -1;
-        if (file == NULL || edit->offset > file->size || file->size - edit->offset < edit->length) {
-            summary.edits_skipped++;
-            note("%s: the edit of %s at %s is not applied: %s", edit->file, edit->option, edit->where,
-                file == NULL ? "the file is missing" : "it runs past the file's end");
-            continue;
-        }
-        original = malloc(edit->length);
-        if (original == NULL) {
-            return stop("out of memory");
-        }
-        if (read_range(file, edit->offset, edit->length, original) != 0) {
-            free(original);
+        if (check_edit(&port_loader_edits[index], &refusals[index]) != 0) {
+            free(refusals);
             return -1;
         }
-        port_sha256(original, edit->length, digest);
-        if (memcmp(digest, edit->hash, sizeof(edit->hash)) == 0) {
+    }
+    for (index = 0; index < port_loader_edit_count; index++) {
+        const port_loader_edit_t* edit = &port_loader_edits[index];
+        int refused = refused_with(edit, refusals);
+
+        edit_files[index] = -1;
+        if (refused < 0) {
+            const port_disc_file_t* file = find_file(edit->file);
             summary.edits_ready++;
             edit_files[index] = edited_file(file);
             if (add_patch(file->lba, edit->offset, edit->bytes, edit->length, index) != 0) {
-                free(original);
+                free(refusals);
                 return -1;
             }
-        } else {
-            summary.edits_skipped++;
-            note("%s: the edit of %s at %s is not applied: %s", edit->file, edit->option, edit->where,
-                memcmp(original, edit->bytes, edit->length) == 0 ? "the disc already holds its bytes"
-                                                                 : "the bytes it replaces differ from the original's");
+            continue;
         }
-        free(original);
+        summary.edits_skipped++;
+        if (refusals[index] != NULL) {
+            note("%s: the edit of %s at %s is not applied: %s", edit->file, edit->option, edit->where, refusals[index]);
+        } else {
+            note("%s: the edit of %s at %s is not applied: the one at %s is not, and %s applies its edits of a file "
+                 "together",
+                edit->file, edit->option, edit->where, port_loader_edits[refused].where,
+                port_switches[edit->switch_index].name);
+        }
     }
+    free(refusals);
     return 0;
 }
 

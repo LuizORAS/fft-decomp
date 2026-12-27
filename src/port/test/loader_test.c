@@ -8,7 +8,10 @@
  * Each disc must come out of the loader as the test expects it, sector by
  * sector, and MAIN in the PS1's RAM, with the switches of the Developer's
  * Cut's changes on and off; over BIN, each switch must turn its own data edits
- * and no other, from the next read of their files.
+ * and no other, from the next read of their files. A small copy of BIN,
+ * DIR/loader_altered.bin, removed at the end, then has a byte under one edit
+ * changed at a time: the edits of that switch in that file must all be
+ * skipped, and no other.
  *
  *   fft_loader_test DIR [BIN]
  */
@@ -180,24 +183,48 @@ static void expect_words(int module, uint8_t* image, uint32_t size, port_loader_
     }
 }
 
-/* Applies to image, the file path as the disc holds it, the edits whose
- * original bytes it holds and whose switch is on, and counts them, on or off. */
-static void expect_edits(const char* path, uint8_t* image, uint32_t size, port_loader_summary_t* counts) {
+/* Whether image, the file path as the disc holds it, has the original bytes
+ * of every edit of a switch in it. */
+static int takes_edits(const char* path, const uint8_t* image, uint32_t size, int switch_index) {
     int index;
 
     for (index = 0; index < port_loader_edit_count; index++) {
         const port_loader_edit_t* edit = &port_loader_edits[index];
         uint8_t digest[32];
 
-        if (strcmp(edit->file, path) != 0) {
+        if (edit->switch_index != switch_index || strcmp(edit->file, path) != 0) {
             continue;
         }
         if (edit->offset + edit->length > size) {
-            counts->edits_skipped++;
-            continue;
+            return 0;
         }
         port_sha256(image + edit->offset, edit->length, digest);
         if (memcmp(digest, edit->hash, 8) != 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Applies to image, the file path as the disc holds it, the edits of each
+ * switch that is on and whose original bytes it holds, all of them, and
+ * counts them, on or off. */
+static void expect_edits(const char* path, uint8_t* image, uint32_t size, port_loader_summary_t* counts) {
+    uint8_t* disc = malloc((size_t)size + 1);
+    int index;
+
+    if (disc == NULL) {
+        fail("%s: no memory for a copy", path);
+        return;
+    }
+    memcpy(disc, image, size);
+    for (index = 0; index < port_loader_edit_count; index++) {
+        const port_loader_edit_t* edit = &port_loader_edits[index];
+
+        if (strcmp(edit->file, path) != 0) {
+            continue;
+        }
+        if (!takes_edits(path, disc, size, edit->switch_index)) {
             counts->edits_skipped++;
             continue;
         }
@@ -206,6 +233,7 @@ static void expect_edits(const char* path, uint8_t* image, uint32_t size, port_l
             memcpy(image + edit->offset, edit->bytes, edit->length);
         }
     }
+    free(disc);
 }
 
 /* Reads a file through the loader, sector by sector, and compares it with
@@ -865,6 +893,208 @@ static void test_read_under_way(const char* bin) {
     }
 }
 
+/* Copies count raw sectors from lba of the open disc to their place in out. */
+static int copy_sectors(FILE* out, uint32_t lba, uint32_t count) {
+    uint8_t raw[PORT_DISC_RAW_BYTES];
+
+    if (fseek(out, (long)lba * PORT_DISC_RAW_BYTES, SEEK_SET) != 0) {
+        return -1;
+    }
+    for (; count > 0; count--, lba++) {
+        if (port_disc_read_raw(lba, raw) != 0 || fwrite(raw, sizeof(raw), 1, out) != 1) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+/* Writes at path a copy of the player's disc, bin, with its volume, its
+ * directories, the modules and the files the edits change alone: every other
+ * sector is a hole of the file, which reads as zeros. */
+static int write_small_copy(const char* bin, const char* path) {
+    FILE* out;
+    uint32_t first;
+    int index, edit = -1, result;
+    const port_disc_file_t* file;
+
+    if (port_disc_open(bin) != 0) {
+        return -1;
+    }
+    out = fopen(path, "wb");
+    if (out == NULL) {
+        port_disc_close();
+        return -1;
+    }
+    first = port_disc_sectors();
+    for (index = 0; index < port_disc_file_count(); index++) {
+        if (port_disc_file(index)->lba < first) {
+            first = port_disc_file(index)->lba;
+        }
+    }
+    result = copy_sectors(out, 0, first); /* the volume and the root */
+    for (index = 0; index < port_disc_file_count() && result == 0; index++) {
+        file = port_disc_file(index);
+        if (file->directory || module_of(file->path) >= 0) {
+            result = copy_sectors(out, file->lba, sectors_of(file->size));
+        }
+    }
+    while (result == 0 && (file = next_edited_file(bin, &edit)) != NULL) {
+        result = copy_sectors(out, file->lba, sectors_of(file->size));
+    }
+    if (result == 0) {
+        result = copy_sectors(out, port_disc_sectors() - 1, 1);
+    }
+    port_disc_close();
+    return fclose(out) != 0 ? -1 : result;
+}
+
+/* Changes every bit of the byte at offset in the file at lba of the disc at path. */
+static int flip_byte(const char* path, uint32_t lba, uint32_t offset) {
+    long at = (long)(lba + offset / PORT_DISC_DATA_BYTES) * PORT_DISC_RAW_BYTES + PORT_DISC_DATA_OFFSET
+        + (long)(offset % PORT_DISC_DATA_BYTES);
+    FILE* disc = fopen(path, "r+b");
+    int byte;
+
+    if (disc == NULL) {
+        return -1;
+    }
+    if (fseek(disc, at, SEEK_SET) != 0 || (byte = fgetc(disc)) == EOF || fseek(disc, at, SEEK_SET) != 0
+        || fputc(byte ^ 0xff, disc) == EOF) {
+        fclose(disc);
+        return -1;
+    }
+    return fclose(disc);
+}
+
+/* Counts the lines of the report at path that hold text. */
+static int count_lines(const char* path, const char* text) {
+    char line[512];
+    FILE* report = fopen(path, "r");
+    int count = 0;
+
+    while (report != NULL && fgets(line, sizeof(line), report) != NULL) {
+        count += strstr(line, text) != NULL;
+    }
+    if (report != NULL) {
+        fclose(report);
+    }
+    return count;
+}
+
+/* The altered copy, at path, with every switch on: the edits of altered's
+ * switch in its file, count of them, are skipped, the report says so of each,
+ * and every other edit is there. */
+static void check_altered(const char* path, const char* report_path, const port_loader_edit_t* altered, int count) {
+    const port_disc_file_t* file;
+    port_loader_summary_t want;
+    char what[256];
+    int index, edit = -1;
+    FILE* report = fopen(report_path, "w");
+    int started = report != NULL && port_loader_start(path, report) == 0;
+
+    memset(&want, 0, sizeof(want));
+    snprintf(what, sizeof(what), "a copy altered at %s", altered->where);
+    if (report != NULL) {
+        fclose(report);
+    }
+    if (!started) {
+        fail("the loader refuses %s", what);
+        return;
+    }
+    if (count_lines(report_path, " is not applied: ") != count
+        || count_lines(report_path, " is not applied: the bytes it replaces differ from the original's") != 1) {
+        fail("%s: %s does not say of each of the %d edits why it is not applied", what, report_path, count);
+    }
+    for (index = 0; index < port_loader_module_count; index++) {
+        const port_loader_module_t* m = &port_loader_modules[index];
+        uint8_t* image;
+        file = port_disc_find(m->file);
+        image = file == NULL ? NULL : malloc((size_t)(sectors_of(file->size) + 1) * PORT_DISC_DATA_BYTES);
+        if (image == NULL || port_disc_read(file->lba, sectors_of(file->size), image) != 0) {
+            fail("%s: %s cannot be read", what, m->file);
+            free(image);
+            continue;
+        }
+        expect_rows(index, image, &want);
+        free(image);
+        image = expect_file(path, file, &want);
+        if (image != NULL) {
+            compare_file(what, file, image);
+        }
+        free(image);
+    }
+    while ((file = next_edited_file(path, &edit)) != NULL) {
+        uint8_t* image = module_of(file->path) < 0 ? expect_file(path, file, &want) : NULL;
+        if (image != NULL) {
+            compare_file(what, file, image);
+        }
+        free(image);
+    }
+    if (same_counts(what, &want) && want.edits_skipped != count) {
+        fail("%s: %d edits are skipped, not the %d of %s in %s", what, want.edits_skipped, count,
+            port_switches[altered->switch_index].name, altered->file);
+    }
+}
+
+/* A disc that differs from the original under one edit: for each switch with
+ * several edits in a file, the last one's first byte changes in a copy of the
+ * player's disc, and all of them are skipped; then the byte is put back. */
+static void test_altered(const char* dir, const char* bin) {
+    char path[1024];
+    char report_path[1024];
+    int index, groups = 0, edits = 0;
+
+    snprintf(path, sizeof(path), "%s/loader_altered.bin", dir);
+    snprintf(report_path, sizeof(report_path), "%s/loader_altered.txt", dir);
+    if (write_small_copy(bin, path) != 0) {
+        fail("%s cannot be written from %s", path, bin);
+        remove(path);
+        return;
+    }
+    turn("all", 1);
+    for (index = 0; index < port_loader_edit_count; index++) {
+        const port_loader_edit_t* edit = &port_loader_edits[index];
+        uint32_t lba;
+        int other, count = 0, last = index;
+
+        for (other = 0; other < port_loader_edit_count; other++) {
+            if (port_loader_edits[other].switch_index == edit->switch_index
+                && strcmp(port_loader_edits[other].file, edit->file) == 0) {
+                count++;
+                last = other;
+            }
+        }
+        if (last != index || count < 2) {
+            continue;
+        }
+        if (port_disc_open(path) != 0 || port_disc_find(edit->file) == NULL) {
+            fail("%s: %s is missing", path, edit->file);
+            break;
+        }
+        lba = port_disc_find(edit->file)->lba;
+        port_disc_close();
+        if (flip_byte(path, lba, edit->offset) != 0) {
+            fail("%s cannot be altered", path);
+            break;
+        }
+        check_altered(path, report_path, edit, count);
+        port_disc_close();
+        if (flip_byte(path, lba, edit->offset) != 0) {
+            fail("%s cannot be put back", path);
+            break;
+        }
+        groups++;
+        edits += count;
+    }
+    remove(path);
+    if (failures == 0) {
+        printf(
+            "loader test: a disc altered under one edit skips every edit of its switch in that file and no other, in "
+            "each of the %d files with several (%d edits)\n",
+            groups, edits);
+    }
+}
+
 /* The words of Sony's BIOS at the RAM's start, and 0 around them. */
 static void test_bios_words(void) {
     static const uint32_t start[4] = { 0x00000003, 0x275A0C80, 0x03400008, 0 };
@@ -918,6 +1148,7 @@ int main(int argc, char** argv) {
         test_original(argv[2], 1);
         test_switches(argv[2]);
         test_read_under_way(argv[2]);
+        test_altered(argv[1], argv[2]);
     }
     test_bios_words();
     if (failures != 0) {
