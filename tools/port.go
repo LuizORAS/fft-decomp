@@ -116,8 +116,19 @@ func skipPortPlatform(root, path string, entry fs.DirEntry) error {
 	return nil
 }
 
-// portTargets are the machines the port builds for.
-var portTargets = []string{"linux32", "win32"}
+// portTargets are the machines the port builds for: Linux on 32-bit x86 and
+// on x86-64, and Windows on 32-bit x86.
+var portTargets = []string{"linux32", "linux64", "win32"}
+
+// portTargetWide reports whether target's programs are 64-bit: PSY-Z and the
+// platform layer have 8-byte pointers there, and the game's code 4-byte ones.
+func portTargetWide(target string) bool {
+	return strings.HasSuffix(target, "64")
+}
+
+// portDefaultTarget is the target whose program make port-route and make
+// port-replay run when none is named.
+const portDefaultTarget = "linux32"
 
 // portFile is target/port.yaml.
 type portFile struct {
@@ -335,7 +346,7 @@ func portTargetSelection(selection string) ([]string, error) {
 	}
 	for _, name := range names {
 		if !slices.Contains(portTargets, name) {
-			return nil, fmt.Errorf("unknown port target %s: the port builds %s", name, strings.Join(portTargets, " and "))
+			return nil, fmt.Errorf("unknown port target %s: the port builds %s", name, strings.Join(portTargets, ", "))
 		}
 	}
 	var targets []string
@@ -353,7 +364,8 @@ func portTargetSelection(selection string) ([]string, error) {
 // (checkPortABI), then each source target/port.yaml lists built apart, which
 // must still fail, then the copy of its object each compiled function row gets,
 // two for a row an option changes, with its names bound (bindPort), the program that links them
-// (checkPortProgram), and the tests of the fault handler (testPortMemory),
+// (checkPortProgram), whose calls to PSY-Z must pass what it takes
+// (checkPortPsyzFunctions), and the tests of the fault handler (testPortMemory),
 // of the port's C of the game's assembly (testPortTwins), of the loader
 // (testPortLoader) and of the program (testPortProgram).
 func (p project) buildPort(config *projectConfig, edition *buildEdition, targets []string) error {
@@ -470,6 +482,9 @@ func (p project) buildPort(config *projectConfig, edition *buildEdition, targets
 			return fmt.Errorf("port %s: the program does not build (%s): %v", target, p.relative(filepath.Join(dir, "program.log")), err)
 		}
 		if err := p.checkPortProgram(dir, target, link); err != nil {
+			return err
+		}
+		if err := p.checkPortPsyzFunctions(dir, target, link); err != nil {
 			return err
 		}
 		if err := p.testPortMemory(dir, target, jobs); err != nil {

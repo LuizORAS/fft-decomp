@@ -39,9 +39,23 @@ add_subdirectory(${FFT_ROOT}/external/psyz/psyz psyz)
 # sets the PS1's value under PORT (QUIRKS.md). Each
 # division gives the R3000's result (divide.h). A call to an undeclared
 # function fails, as make decl-check fails on one in the code the PS1 builds.
-# Each global is its PS1 address, a constant in the instruction, so the code
-# is not position-independent (on Linux, GCC's default). The options the code
-# compiles with follow the target.
+# Each global is its PS1 address, a constant in the instruction, so 32-bit code
+# is not position-independent (on Linux, GCC's default).
+#
+# The game keeps addresses in 32-bit words, its own and the disc's, and its
+# records hold pointers, so a 64-bit program's game code has 4-byte pointers
+# (and 4-byte longs) too: GCC's x32 code, which is x86-64 code, assembled as
+# any other of the program's objects. Its addresses must lie below 4 GiB,
+# where the PS1's memory, the stacks of the game's code (threads.c) and the
+# program are, and its calls to PSY-Z and the platform layer pass each
+# argument as 64-bit code takes it, a pointer with its upper half zero. An
+# instruction's address reaches 2 GiB up or down, so a global is relative to
+# the instruction (-fPIE). The compiler aligns an array of 16 bytes or more to
+# 16 for SSE, which the disc's data and the game's records do not keep: no
+# SSE. A division pushes its divisor (divide.h), so nothing may lie below the
+# stack pointer.
+#
+# The options the code compiles with follow the target.
 function(fft_port_game target)
     set_target_properties(${target} PROPERTIES C_STANDARD 90 C_EXTENSIONS ON)
     target_include_directories(${target} PRIVATE ${FFT_ROOT}/include)
@@ -54,6 +68,9 @@ function(fft_port_game target)
         -Werror=implicit-function-declaration)
     if(WIN32)
         target_compile_options(${target} PRIVATE -mno-ms-bitfields)
+    elseif(CMAKE_SIZEOF_VOID_P EQUAL 8)
+        target_compile_definitions(${target} PRIVATE PORT_X86_64)
+        target_compile_options(${target} PRIVATE -mx32 -Wa,--64 -fPIE -mno-sse -mno-red-zone)
     else()
         target_compile_options(${target} PRIVATE -fno-pie)
     endif()
@@ -87,12 +104,15 @@ fft_port_game(fft_traps ${FFT_PORT_OPTIONS})
 # The port's platform layer: the PS1's memory (memory.c), the game's threads
 # (threads.c), the reset (reset.c), the R3000's divisions (divide.c), the
 # loader of the player's disc (loader.c) and the program's main (main.c), in C99 with the system's
-# headers and what they give the game's code (include/fft/port.h).
+# headers and what they give the game's code (include/fft/port.h). In a 64-bit
+# program it reaches the game's globals as the game's code does (-fPIE).
 function(fft_port_platform target)
     set_target_properties(${target} PROPERTIES C_STANDARD 99 C_EXTENSIONS ON)
     target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${FFT_ROOT}/include)
     target_compile_options(${target} PRIVATE -Wall)
-    if(NOT WIN32)
+    if(NOT WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+        target_compile_options(${target} PRIVATE -fPIE)
+    elseif(NOT WIN32)
         target_compile_options(${target} PRIVATE -fno-pie)
     endif()
 endfunction()
@@ -115,10 +135,15 @@ fft_port_platform(fft_loader)
 # program addresses only when large address aware, and it loads at a fixed
 # base, which Linux gives a program that is not position-independent and
 # Windows one without the dynamic base. On Windows it links the compiler's
-# libraries in, so that it needs only the system's.
+# libraries in, so that it needs only the system's. A 64-bit Linux program's
+# base is 0x20000000: within 2 GiB of the PS1's RAM, which an instruction
+# reaches, and above the scratchpad (0x1F800000), so that the heap, which
+# Linux starts up to 1 GiB past the program's end, never holds its address.
 function(fft_port_program target)
     if(WIN32)
         target_link_options(${target} PRIVATE -static -Wl,--large-address-aware -Wl,--disable-dynamicbase)
+    elseif(CMAKE_SIZEOF_VOID_P EQUAL 8)
+        target_link_options(${target} PRIVATE -no-pie -Wl,-Ttext-segment=0x20000000)
     else()
         target_link_options(${target} PRIVATE -no-pie)
     endif()

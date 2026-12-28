@@ -2,9 +2,14 @@
 #include "psx/libgpu.h"
 #include "psx/stdarg.h"
 
+#ifdef PORT
+/* The port's compiler finds the arguments (psx/stdarg.h). */
+#    define PSYQ_GPU_FONT_VA_ARG(ap, type) va_arg(ap, type)
+#else
 /* Addressed access retains the argument cursor slot; clearing it adds stores absent from the return paths. */
-#define PSYQ_GPU_FONT_VA_ARG(ap, type)                                                                                 \
-    (*(char**)&(ap) += __va_rounded_size(type), *(type*)((ap) - __va_rounded_size(type)))
+#    define PSYQ_GPU_FONT_VA_ARG(ap, type)                                                                             \
+        (*(char**)&(ap) += __va_rounded_size(type), *(type*)((ap) - __va_rounded_size(type)))
+#endif
 
 /* Format text into a font window's buffer, like a small printf (%d, %x, %X, %c, %s, %%, widths and zero
  * padding): `first` is the window id, or, when it is not a valid id, the format itself for the default

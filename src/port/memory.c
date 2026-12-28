@@ -1,6 +1,7 @@
 /* The PS1's memory in the port. The game's code and data hold PS1 addresses,
  * so the port keeps the RAM's 2 MiB at 0x80000000 and the scratchpad's 1 KiB
- * at 0x1F800000, their own addresses, in a 32-bit program.
+ * at 0x1F800000, their own addresses, in a 32-bit program and in a 64-bit
+ * one, whose game code has 4-byte pointers (CMakeLists.txt).
  *
  * On the PS1 the RAM also answers at its mirrors: below 0x00800000, from
  * 0x80200000 to 0x80800000 and from 0xA0000000 to 0xA0800000. The game reads
@@ -40,8 +41,8 @@
 #    include <unistd.h>
 #endif
 
-#ifndef __i386__
-#    error "memory.c decodes 32-bit x86 instructions only"
+#if !defined(__i386__) && !defined(__x86_64__)
+#    error "memory.c decodes x86 instructions only"
 #endif
 
 #define SCRATCHPAD_ADDR 0x1F800000u
@@ -49,13 +50,18 @@
 /* The addresses below which neither system maps memory. */
 #define LOW_UNMAPPED 0x10000u
 
-/* The general registers in the order x86 encodes them. */
-enum { EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI };
+/* The general registers in the order x86 encodes them; r8 to r15 follow on
+ * x86-64. */
+#ifdef __x86_64__
+enum { EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI, REGISTERS = 16 };
+#else
+enum { EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI, REGISTERS };
+#endif
 
 /* The registers of a faulting thread. */
 typedef struct fault_cpu {
-    uint32_t reg[8];
-    uint32_t eip;
+    uintptr_t reg[REGISTERS];
+    uintptr_t ip;
 } fault_cpu_t;
 
 /* The game's code, whose faults the handler takes: a fault elsewhere (a
@@ -81,18 +87,18 @@ static void say(const char* text) {
 #endif
 }
 
-static char* hex(char* out, uint32_t value) {
+static char* hex(char* out, uintptr_t value) {
     int shift;
     *out++ = '0';
     *out++ = 'x';
-    for (shift = 28; shift >= 0; shift -= 4) {
+    for (shift = value > 0xFFFFFFFFu ? 60 : 28; shift >= 0; shift -= 4) {
         *out++ = "0123456789abcdef"[(value >> shift) & 15];
     }
     return out;
 }
 
 /* Says "port: TEXT at 0xWHERE (address 0xADDR)". */
-static void report(const char* text, uint32_t where, uint32_t addr) {
+static void report(const char* text, uintptr_t where, uintptr_t addr) {
     char line[160], *p = line;
     size_t n = strlen(text);
     memcpy(p, "port: ", 6);
@@ -110,7 +116,7 @@ static void report(const char* text, uint32_t where, uint32_t addr) {
 }
 
 /* Reports a fault the handler cannot do again and stops the program. */
-static void stop(const char* text, uint32_t where, uint32_t addr) {
+static void stop(const char* text, uintptr_t where, uintptr_t addr) {
     report(text, where, addr);
 #ifdef _WIN32
     TerminateProcess(GetCurrentProcess(), 3);
@@ -118,10 +124,10 @@ static void stop(const char* text, uint32_t where, uint32_t addr) {
     _exit(3);
 }
 
-static int in_game_code(uint32_t eip) {
+static int in_game_code(uintptr_t ip) {
     int i;
     for (i = 0; i < game_code_count; i++) {
-        if (eip >= game_code[i].start && eip < game_code[i].end) {
+        if (ip >= game_code[i].start && ip < game_code[i].end) {
             return 1;
         }
     }
@@ -134,8 +140,8 @@ static int in_game_code(uint32_t eip) {
  * loader leaves the disc's address there and counts it in its report). */
 #define RAM_JUMP "a jump into the PS1's RAM, whose code the port never runs"
 
-static int in_ps1_ram(uint32_t eip) {
-    return eip - RAM_ADDR < 0x00800000u;
+static int in_ps1_ram(uintptr_t ip) {
+    return ip - RAM_ADDR < 0x00800000u;
 }
 
 /* An access to the stacks' addresses that faults: past the end of the stack
@@ -143,21 +149,21 @@ static int in_ps1_ram(uint32_t eip) {
  * stack holds. */
 #define STACK_PASSED "an access past the end of a stack of the game's code"
 
-static int in_stacks(uint32_t addr) {
+static int in_stacks(uintptr_t addr) {
     return addr - STACKS_ADDR < STACKS_END - STACKS_ADDR;
 }
 
 /* The RAM address a mirror of the RAM stands for, or 0. */
-static uint32_t ram_mirror(uint32_t addr) {
+static uint32_t ram_mirror(uintptr_t addr) {
     if (addr < 0x00800000u || (addr >= 0x80200000u && addr < 0x80800000u)
         || (addr >= 0xA0000000u && addr < 0xA0800000u)) {
-        return RAM_ADDR | (addr & (RAM_BYTES - 1));
+        return RAM_ADDR | ((uint32_t)addr & (RAM_BYTES - 1));
     }
     return 0;
 }
 
 /* The address the port holds addr at: the RAM for a mirror, else addr. */
-static uint32_t host_addr(uint32_t addr) {
+static uintptr_t host_addr(uintptr_t addr) {
     uint32_t mirror = ram_mirror(addr);
     return mirror ? mirror : addr;
 }
@@ -206,7 +212,8 @@ static int immediate_bytes(int two_byte, uint8_t op, int reg, int operand16) {
     return 0;
 }
 
-/* The page a thread runs a rewritten instruction from, one per thread. */
+/* The page a thread runs a rewritten instruction from, one per thread, where
+ * a jump of 32 bits reaches the game's code: on x86-64 in the low 2 GiB. */
 static uint8_t* trampoline(void) {
 #ifdef _WIN32
     static DWORD slot = TLS_OUT_OF_INDEXES;
@@ -223,47 +230,59 @@ static uint8_t* trampoline(void) {
 #else
     static __thread uint8_t* page;
     if (!page) {
-        void* p = mmap(NULL, PAGE_BYTES, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+#    ifdef __x86_64__
+        int flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT;
+#    else
+        int flags = MAP_PRIVATE | MAP_ANONYMOUS;
+#    endif
+        void* p = mmap(NULL, PAGE_BYTES, PROT_READ | PROT_WRITE | PROT_EXEC, flags, -1, 0);
         page = p == MAP_FAILED ? NULL : p;
     }
     return page;
 #endif
 }
 
-/* Does one element of movs, stos or lods, whose operands are esi and edi;
- * the instruction runs again for the next one while a rep counts. The
+/* Does one element of movs, stos or lods, of size bytes, whose operands are
+ * esi and edi; the instruction runs again for the next one while a rep
+ * counts. mask has the bits of esi, edi and the count that it uses. The
  * direction flag is clear, as the ABI keeps it. */
-static int redo_string(fault_cpu_t* cpu, const uint8_t* next, uint8_t op, int operand16, int rep) {
-    int size = (op & 1) ? (operand16 ? 2 : 4) : 1;
+static int redo_string(fault_cpu_t* cpu, const uint8_t* next, uint8_t op, int size, int rep, uintptr_t mask) {
     int reads = op != 0xAA && op != 0xAB, writes = op != 0xAC && op != 0xAD;
-    uint32_t from = host_addr(cpu->reg[ESI]), to = host_addr(cpu->reg[EDI]), value = cpu->reg[EAX];
-    if (!(reads && from != cpu->reg[ESI]) && !(writes && to != cpu->reg[EDI])) {
+    uintptr_t source = cpu->reg[ESI] & mask, target = cpu->reg[EDI] & mask;
+    uintptr_t from = host_addr(source), to = host_addr(target), value = cpu->reg[EAX];
+    if (!(reads && from != source) && !(writes && to != target)) {
         return 0;
     }
     if (reads) {
-        memcpy(&value, (void*)(uintptr_t)from, size);
-        cpu->reg[ESI] += size;
+        /* On x86-64, 4 bytes into eax clear the upper half of rax. */
+        value = size == 4 ? 0 : value;
+        memcpy(&value, (void*)from, size);
+        cpu->reg[ESI] = (source + size) & mask;
     }
     if (writes) {
-        memcpy((void*)(uintptr_t)to, &value, size);
-        cpu->reg[EDI] += size;
+        memcpy((void*)to, &value, size);
+        cpu->reg[EDI] = (target + size) & mask;
     } else {
-        memcpy(&cpu->reg[EAX], &value, size);
+        cpu->reg[EAX] = value;
     }
-    if (!rep || --cpu->reg[ECX] == 0) {
-        cpu->eip = (uint32_t)(uintptr_t)next;
+    if (rep) {
+        cpu->reg[ECX] = (cpu->reg[ECX] - 1) & mask;
+    }
+    if (!rep || cpu->reg[ECX] == 0) {
+        cpu->ip = (uintptr_t)next;
     }
     return 1;
 }
 
 /* Does the faulting instruction again on the RAM; 1 when the thread goes on
- * from cpu->eip. */
+ * from cpu->ip. */
 static int redo(fault_cpu_t* cpu) {
-    const uint8_t *start = (const uint8_t*)(uintptr_t)cpu->eip, *p = start, *opcode;
-    int operand16 = 0, rep = 0, two_byte = 0;
-    int mod, reg, rm, base = -1, index = -1, scale = 1, length, prefix, n;
+    const uint8_t *start = (const uint8_t*)cpu->ip, *p = start, *opcode, *after;
+    int operand16 = 0, rep = 0, two_byte = 0, address32 = 0, rex = 0;
+    int mod, reg, rm, base = -1, index = -1, scale = 1, immediate, n = 0;
     int32_t disp = 0, back;
-    uint32_t ea, mirror, after;
+    uintptr_t ea;
+    uint32_t mirror;
     uint8_t op, *t;
 
     for (;; p++) {
@@ -271,15 +290,24 @@ static int redo(fault_cpu_t* cpu) {
             operand16 = 1;
         } else if (*p == 0xF2 || *p == 0xF3) {
             rep = 1;
+#ifdef __x86_64__
+        } else if (*p == 0x67) {
+            address32 = 1;
+#endif
         } else if (*p != 0x26 && *p != 0x2E && *p != 0x36 && *p != 0x3E && *p != 0xF0) {
             break;
         }
     }
-    /* An address-size or fs/gs override: none in the game's code. */
+    /* An fs/gs override, or a 16-bit address: none in the game's code. */
     if (*p == 0x67 || *p == 0x64 || *p == 0x65) {
         return 0;
     }
     opcode = p;
+#ifdef __x86_64__
+    if ((*p & 0xF0) == 0x40) {
+        rex = *p++;
+    }
+#endif
     op = *p++;
     if (op == 0x0F) {
         two_byte = 1;
@@ -289,7 +317,8 @@ static int redo(fault_cpu_t* cpu) {
         }
     }
     if (!two_byte && (op == 0xA4 || op == 0xA5 || op == 0xAA || op == 0xAB || op == 0xAC || op == 0xAD)) {
-        return redo_string(cpu, p, op, operand16, rep);
+        int size = !(op & 1) ? 1 : (rex & 8) ? 8 : operand16 ? 2 : 4;
+        return redo_string(cpu, p, op, size, rep, address32 ? 0xFFFFFFFFu : UINTPTR_MAX);
     }
     if (!has_modrm(two_byte, op)) {
         return 0;
@@ -302,7 +331,7 @@ static int redo(fault_cpu_t* cpu) {
     }
     if (rm == 4) {
         scale = 1 << (*p >> 6);
-        index = (*p >> 3) & 7;
+        index = ((*p >> 3) & 7) | (rex & 2) << 2;
         base = *p++ & 7;
         if (index == ESP) {
             index = -1;
@@ -312,9 +341,17 @@ static int redo(fault_cpu_t* cpu) {
             mod = 2;
         }
     } else if (rm == 5 && mod == 0) {
+#ifdef __x86_64__
+        /* From the instruction: a global's address, never a mirror's. */
+        return 0;
+#else
         mod = 2;
+#endif
     } else {
         base = rm;
+    }
+    if (base >= 0) {
+        base |= (rex & 1) << 3;
     }
     if (mod == 1) {
         disp = (int8_t)*p++;
@@ -322,17 +359,42 @@ static int redo(fault_cpu_t* cpu) {
         memcpy(&disp, p, 4);
         p += 4;
     }
-    ea = (base >= 0 ? cpu->reg[base] : 0) + (index >= 0 ? cpu->reg[index] * scale : 0) + (uint32_t)disp;
-    mirror = ram_mirror(ea);
+    ea = (base >= 0 ? cpu->reg[base] : 0) + (index >= 0 ? cpu->reg[index] * scale : 0) + (uintptr_t)(intptr_t)disp;
+    mirror = ram_mirror(address32 ? (uint32_t)ea : ea);
     if (!mirror) {
         return 0;
     }
-    length = (int)(p - start) + immediate_bytes(two_byte, op, reg, operand16);
-    after = cpu->eip + length;
+    immediate = immediate_bytes(two_byte, op, reg, operand16);
+    after = p + immediate;
     t = trampoline();
     if (!t) {
         return 0;
     }
+#ifdef __x86_64__
+    /* A call or jmp through 8 bytes, where the game's pointers have 4: none
+     * in its code. */
+    if (!two_byte && op == 0xFF && reg >= 2 && reg <= 5) {
+        return 0;
+    }
+    /* The prefixes, a 32-bit address, the opcode and a ModRM of the same reg
+     * with an absolute address (which a SIB byte says here, as the ModRM
+     * alone is relative to the instruction). */
+    for (; start < opcode; start++) {
+        if (*start != 0x67) {
+            t[n++] = *start;
+        }
+    }
+    t[n++] = 0x67;
+    if (rex) {
+        t[n++] = (uint8_t)(rex & ~3);
+    }
+    if (two_byte) {
+        t[n++] = 0x0F;
+    }
+    t[n++] = op;
+    t[n++] = (uint8_t)((reg << 3) | 4);
+    t[n++] = 0x25;
+#else
     if (!two_byte && op == 0xFF && reg == 2) {
         /* call through a pointer in a mirror: push the return address, then
          * jmp *mirror. */
@@ -341,41 +403,43 @@ static int redo(fault_cpu_t* cpu) {
         t[5] = 0xFF;
         t[6] = 0x25;
         memcpy(t + 7, &mirror, 4);
-    } else {
-        /* The prefixes and opcode, a ModRM of the same reg with an absolute
-         * address, the immediate, then jmp back. */
-        prefix = (int)(opcode - start) + (two_byte ? 2 : 1);
-        memcpy(t, start, prefix);
-        n = prefix;
-        t[n++] = (uint8_t)((reg << 3) | 5);
-        memcpy(t + n, &mirror, 4);
-        n += 4;
-        memcpy(t + n, p, start + length - p);
-        n += (int)(start + length - p);
-        back = (int32_t)(after - ((uint32_t)(uintptr_t)t + n + 5));
-        t[n] = 0xE9;
-        memcpy(t + n + 1, &back, 4);
+        cpu->ip = (uintptr_t)t;
+        return 1;
     }
-    cpu->eip = (uint32_t)(uintptr_t)t;
+    /* The prefixes and opcode and a ModRM of the same reg with an absolute
+     * address. */
+    n = (int)(opcode - start) + (two_byte ? 2 : 1);
+    memcpy(t, start, n);
+    t[n++] = (uint8_t)((reg << 3) | 5);
+#endif
+    /* Then the address, the immediate and a jmp back. */
+    memcpy(t + n, &mirror, 4);
+    n += 4;
+    memcpy(t + n, p, immediate);
+    n += immediate;
+    back = (int32_t)(after - (t + n + 5));
+    t[n] = 0xE9;
+    memcpy(t + n + 1, &back, 4);
+    cpu->ip = (uintptr_t)t;
     return 1;
 }
 
 /* Takes a fault at addr: 1 when the game's code goes on. */
-static int handle(fault_cpu_t* cpu, uint32_t addr) {
-    uint32_t eip = cpu->eip;
+static int handle(fault_cpu_t* cpu, uintptr_t addr) {
+    uintptr_t ip = cpu->ip;
     int i;
-    if (!in_game_code(eip) || !redo(cpu)) {
+    if (!in_game_code(ip) || !redo(cpu)) {
         return 0;
     }
     for (i = 0; i < reported_count; i++) {
-        if (reported[i] == eip) {
+        if (reported[i] == ip) {
             return 1;
         }
     }
     if (reported_count < (int)(sizeof reported / sizeof reported[0])) {
-        reported[reported_count++] = eip;
+        reported[reported_count++] = (uint32_t)ip;
     }
-    report("a memory access to a RAM mirror done on the PS1 RAM", eip, addr);
+    report("a memory access to a RAM mirror done on the PS1 RAM", ip, addr);
     return 1;
 }
 
@@ -435,7 +499,7 @@ static LONG CALLBACK fault(EXCEPTION_POINTERS* info) {
     cpu.reg[EBP] = c->Ebp;
     cpu.reg[ESI] = c->Esi;
     cpu.reg[EDI] = c->Edi;
-    cpu.eip = c->Eip;
+    cpu.ip = c->Eip;
     /* ExceptionInformation[0] is 8 for a fault on executing addr. */
     if (e->ExceptionInformation[0] == 8 || !handle(&cpu, addr)) {
         stop("a memory fault in the game's code", c->Eip, addr);
@@ -448,7 +512,7 @@ static LONG CALLBACK fault(EXCEPTION_POINTERS* info) {
     c->Ebp = cpu.reg[EBP];
     c->Esi = cpu.reg[ESI];
     c->Edi = cpu.reg[EDI];
-    c->Eip = cpu.eip;
+    c->Eip = cpu.ip;
     return EXCEPTION_CONTINUE_EXECUTION;
 }
 
@@ -462,29 +526,36 @@ static LONG WINAPI last_chance(EXCEPTION_POINTERS* info) {
 #else
 /* SIGSEGV: done again in the game's code, else reported and stopped. */
 static void fault(int sig, siginfo_t* info, void* context) {
-    static const int map[8] = { REG_EAX, REG_ECX, REG_EDX, REG_EBX, REG_ESP, REG_EBP, REG_ESI, REG_EDI };
+#    ifdef __x86_64__
+    static const int map[REGISTERS] = { REG_RAX, REG_RCX, REG_RDX, REG_RBX, REG_RSP, REG_RBP, REG_RSI, REG_RDI, REG_R8,
+        REG_R9, REG_R10, REG_R11, REG_R12, REG_R13, REG_R14, REG_R15 };
+    enum { IP = REG_RIP };
+#    else
+    static const int map[REGISTERS] = { REG_EAX, REG_ECX, REG_EDX, REG_EBX, REG_ESP, REG_EBP, REG_ESI, REG_EDI };
+    enum { IP = REG_EIP };
+#    endif
     greg_t* g = ((ucontext_t*)context)->uc_mcontext.gregs;
-    uint32_t addr = (uint32_t)(uintptr_t)info->si_addr;
+    uintptr_t addr = (uintptr_t)info->si_addr;
     fault_cpu_t cpu;
     int i;
     (void)sig;
-    for (i = 0; i < 8; i++) {
-        cpu.reg[i] = (uint32_t)g[map[i]];
+    for (i = 0; i < REGISTERS; i++) {
+        cpu.reg[i] = (uintptr_t)g[map[i]];
     }
-    cpu.eip = (uint32_t)g[REG_EIP];
+    cpu.ip = (uintptr_t)g[IP];
     if (in_stacks(addr)) {
-        stop(STACK_PASSED, cpu.eip, addr);
+        stop(STACK_PASSED, cpu.ip, addr);
     }
-    if (in_ps1_ram(cpu.eip)) {
-        stop(RAM_JUMP, cpu.eip, addr);
+    if (in_ps1_ram(cpu.ip)) {
+        stop(RAM_JUMP, cpu.ip, addr);
     }
     if (!handle(&cpu, addr)) {
-        stop(in_game_code(cpu.eip) ? "a memory fault in the game's code" : "a memory fault", cpu.eip, addr);
+        stop(in_game_code(cpu.ip) ? "a memory fault in the game's code" : "a memory fault", cpu.ip, addr);
     }
-    for (i = 0; i < 8; i++) {
+    for (i = 0; i < REGISTERS; i++) {
         g[map[i]] = (greg_t)cpu.reg[i];
     }
-    g[REG_EIP] = (greg_t)cpu.eip;
+    g[IP] = (greg_t)cpu.ip;
 }
 #endif
 

@@ -229,7 +229,7 @@ func TestReadArchiveSymbolsTakesTheIndexsCNames(t *testing.T) {
 
 func TestPortNativeSourceGivesEachRowItsFunction(t *testing.T) {
 	sections := portGameSections(false)
-	native := string(portNativeSource("", sections, []string{"battle_helper", "", "main.main", "battle_helper"},
+	native := string(portNativeSource("", false, sections, []string{"battle_helper", "", "main.main", "battle_helper"},
 		[]portChange{{0, "battle_helper", 5}}, 2))
 	for _, want := range []string{
 		"void row_0(void) __asm__(\"battle_helper\");\nvoid row_1(void) __asm__(\"main.main\");\n",
@@ -247,11 +247,16 @@ func TestPortNativeSourceGivesEachRowItsFunction(t *testing.T) {
 			t.Fatalf("native.c lacks %q:\n%s", want, native)
 		}
 	}
-	if none := string(portNativeSource("", sections, []string{"main.main"}, nil, 0)); strings.Contains(none, "jmp") ||
+	wide := string(portNativeSource("", true, sections, []string{"battle_helper", "main.main"},
+		[]portChange{{0, "battle_helper", 5}, {0, "battle_other", 5}}, 1))
+	if want := "\"battle_other:\\n\"\n        \"jmp *port_changed_targets+8(%rip)\\n\"\n"; !strings.Contains(wide, want) {
+		t.Fatalf("native.c of a 64-bit program lacks %q:\n%s", want, wide)
+	}
+	if none := string(portNativeSource("", false, sections, []string{"main.main"}, nil, 0)); strings.Contains(none, "jmp") ||
 		!strings.Contains(none, "const int port_changed_function_count = 0;\n") {
 		t.Fatalf("native.c without a changed row:\n%s", none)
 	}
-	coff := string(portNativeSource("_", portGameSections(true), []string{"main.main"}, nil, 0))
+	coff := string(portNativeSource("_", false, portGameSections(true), []string{"main.main"}, nil, 0))
 	for _, want := range []string{"__asm__(\"_main.main\")", "\".section .text$fft_game_0,\\\"x\\\"\\n\"", "\"_port_game_code_end:\\n\"", "\".text\\n\");"} {
 		if !strings.Contains(coff, want) {
 			t.Fatalf("native.c for COFF lacks %q:\n%s", want, coff)

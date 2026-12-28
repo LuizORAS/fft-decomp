@@ -1,5 +1,8 @@
 #include "fft/wldcore.h"
 #include "psx/types.h"
+#ifdef PORT
+#    include "fft/port.h"
+#endif
 
 /* Decide how a returned proposition went. Called back: a bad failure with no reward, and `recalled` set
  * so the report is skipped. Otherwise each unit sent scores, from the proposition data: its job
@@ -114,6 +117,15 @@ void wldcore_proposition_determine_success(void) {
         return;
     }
 
+#ifndef FIX_BUGS
+    /* The edition fetches each unit in the loop below (QUIRKS.md). */
+    unit = wldcore_unit_get_party_unit(
+        g_main_active_propositions[g_wldcore_proposition_outcome.proposition_index].participant_indices[i]);
+#endif
+#ifdef PORT
+    /* A value past the roster names no unit: the RAM's start stands for it, as on the PS1 (QUIRKS.md). */
+    unit = port_ram_if_null(unit);
+#endif
 #ifdef FIX_BUGS
     /* The edition tests each unit sent (QUIRKS.md). */
     for (i = 0; i < participant_count; i++) {
@@ -128,8 +140,6 @@ void wldcore_proposition_determine_success(void) {
         }
     }
 #else
-    unit = wldcore_unit_get_party_unit(
-        g_main_active_propositions[g_wldcore_proposition_outcome.proposition_index].participant_indices[i]);
     for (i = 0; i < participant_count; i++) {
         if (g_wldcore_selected_proposition_row[0].preferred_job - 1
             == wldcore_proposition_get_job_category(unit->job_id)) {

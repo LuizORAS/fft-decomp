@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"image"
 	_ "image/png"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -239,6 +240,9 @@ func readELFPortProgram(path string) (map[string]uint32, string, error) {
 	for _, symbol := range all {
 		bind := elf.ST_BIND(symbol.Info)
 		if symbol.Section != elf.SHN_UNDEF && symbol.Section != elf.SHN_ABS && (bind == elf.STB_GLOBAL || bind == elf.STB_WEAK) {
+			if symbol.Value > math.MaxUint32 {
+				return nil, "", fmt.Errorf("%s lies at 0x%x, past the 4 GiB a pointer of the game's code reaches", symbol.Name, symbol.Value)
+			}
 			symbols[symbol.Name] = uint32(symbol.Value)
 		}
 	}

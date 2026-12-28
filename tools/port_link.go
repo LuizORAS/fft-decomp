@@ -270,6 +270,7 @@ func portStopSymbol(native string) string {
 // sections of code.
 type portObject struct {
 	prefix  string // what the object puts before a C name: "_" in 32-bit COFF
+	wide    bool   // an object of a 64-bit program
 	defined []string
 	used    []string
 	called  map[string]bool
@@ -312,10 +313,11 @@ func readELFPortObject(r io.ReaderAt) (*portObject, error) {
 	if err != nil && !errors.Is(err, elf.ErrNoSymbols) {
 		return nil, err
 	}
-	object := &portObject{called: map[string]bool{}}
+	object := &portObject{wide: file.Class == elf.ELFCLASS64, called: map[string]bool{}}
 	for _, symbol := range symbols {
 		kind := elf.ST_TYPE(symbol.Info)
-		if symbol.Name == "" || elf.ST_BIND(symbol.Info) == elf.STB_LOCAL || kind == elf.STT_SECTION || kind == elf.STT_FILE {
+		// The linker gives _GLOBAL_OFFSET_TABLE_ to the code that names it.
+		if symbol.Name == "" || symbol.Name == "_GLOBAL_OFFSET_TABLE_" || elf.ST_BIND(symbol.Info) == elf.STB_LOCAL || kind == elf.STT_SECTION || kind == elf.STT_FILE {
 			continue
 		}
 		if symbol.Section == elf.SHN_UNDEF {
@@ -328,18 +330,33 @@ func readELFPortObject(r io.ReaderAt) (*portObject, error) {
 		if section.Flags&elf.SHF_EXECINSTR != 0 {
 			object.code = append(object.code, section.Name)
 		}
-		if section.Type != elf.SHT_REL {
+		if section.Type != elf.SHT_REL && section.Type != elf.SHT_RELA {
 			continue
 		}
 		data, err := section.Data()
 		if err != nil {
 			return nil, err
 		}
+		call := func(index int) {
+			if index > 0 && index <= len(symbols) {
+				object.called[symbols[index-1].Name] = true
+			}
+		}
+		if object.wide {
+			// x86-64's: PC32 is an address the code takes, relative to the
+			// instruction, and PLT32 a call or a jump.
+			for offset := 0; offset+24 <= len(data); offset += 24 {
+				info := file.ByteOrder.Uint64(data[offset+8:])
+				if elf.R_X86_64(info&0xffffffff) == elf.R_X86_64_PLT32 {
+					call(int(info >> 32))
+				}
+			}
+			continue
+		}
 		for offset := 0; offset+8 <= len(data); offset += 8 {
 			info := file.ByteOrder.Uint32(data[offset+4:])
-			index, kind := int(info>>8), elf.R_386(info&0xff)
-			if (kind == elf.R_386_PC32 || kind == elf.R_386_PLT32) && index > 0 && index <= len(symbols) {
-				object.called[symbols[index-1].Name] = true
+			if kind := elf.R_386(info & 0xff); kind == elf.R_386_PC32 || kind == elf.R_386_PLT32 {
+				call(int(info >> 8))
 			}
 		}
 	}
@@ -613,9 +630,9 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 	if err != nil {
 		return nil, err
 	}
-	prefix := ""
+	prefix, wide := "", false
 	if len(rows) > 0 {
-		prefix = read[rows[0].object].prefix
+		prefix, wide = read[rows[0].object].prefix, read[rows[0].object].wide
 	}
 	psyz, err := readArchiveSymbols(filepath.Join(dir, portPSYZLibrary), prefix)
 	if err != nil {
@@ -859,7 +876,7 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 	for name, data := range map[string][]byte{
 		"globals.ld":  portGlobalsScript(prefix, link.labels),
 		"traps.c":     portTrapsSource(prefix, stops),
-		"native.c":    portNativeSource(prefix, sections, natives, changes, gameMain),
+		"native.c":    portNativeSource(prefix, wide, sections, natives, changes, gameMain),
 		"objects.rsp": objectList.Bytes(),
 		"twins.rsp":   twinList.Bytes(),
 		"report.txt":  portLinkReport(filepath.Base(dir), link),
@@ -945,8 +962,9 @@ func portRowNatives(config *projectConfig, binder *portBinder, rows []portRow, p
 // that is the row's function, to the version the program picks
 // (port_changed_targets), and the marks around the game's code
 // (port_game_code_start and port_game_code_end). The jumps lie between the
-// marks, with the copies.
-func portNativeSource(prefix string, sections [3]string, natives []string, changes []portChange, gameMain int) []byte {
+// marks, with the copies; in a 64-bit program (wide) each reads a pointer of 8
+// bytes, relative to the instruction.
+func portNativeSource(prefix string, wide bool, sections [3]string, natives []string, changes []portChange, gameMain int) []byte {
 	var out bytes.Buffer
 	out.WriteString("/* Written by make build EDITION=port from target/: the port's function of\n" +
 		" * each function row of target/, in its order (port_loader_native, 0 for a row\n" +
@@ -1003,13 +1021,19 @@ func portNativeSource(prefix string, sections [3]string, natives []string, chang
 	}
 	assembly("The marks around the game's code, in the sections the linker puts before\n * and after the copies' code.", lines)
 	if len(changes) > 0 {
+		jump := func(index int) string {
+			if wide {
+				return fmt.Sprintf("jmp *%sport_changed_targets+%d(%%rip)", prefix, 8*index)
+			}
+			return fmt.Sprintf("jmp *%sport_changed_targets+%d", prefix, 4*index)
+		}
 		lines = []string{open + sections[1] + "," + flags}
 		for index, change := range changes {
 			lines = append(lines, ".p2align 4", ".globl "+prefix+change.native)
 			if prefix == "" { // ELF: a function, as its versions are (portFunctionNames)
 				lines = append(lines, ".type "+change.native+",@function")
 			}
-			lines = append(lines, prefix+change.native+":", fmt.Sprintf("jmp *%sport_changed_targets+%d", prefix, 4*index))
+			lines = append(lines, prefix+change.native+":", jump(index))
 		}
 		out.WriteString("\n")
 		assembly("The function of each row an option changes, a jump to the version picked, of\n"+

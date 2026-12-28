@@ -12,7 +12,7 @@
  * trace leaves those out. The first call that differs ends the run and says
  * where. At each wait the game's RAM and scratchpad go to ram.bin, in make
  * trace's form, for make port-replay's comparison. The hooks are written for
- * 32-bit x86. */
+ * 32-bit x86 and for x86-64's System V ABI. */
 #include "replay.h"
 
 #include <psyz/clock.h>
@@ -118,120 +118,111 @@ static hook_t hooks[HOOKS];
  * common entry asks port_replay_enter, with the stack's words (that return
  * address, the caller's, the arguments) after the saved registers, whether to
  * return at once (the value it put in the saved eax) or to run the function
- * (port_replay_jump), whose return then comes to port_replay_return. */
+ * (port_replay_jump), whose return then comes to port_replay_return. On
+ * x86-64 the arguments are in registers and a stack's word has 8 bytes:
+ * port_replay_enter_registers and port_replay_leave_registers give those two
+ * the same words, of 4 bytes, and take back what they change. */
 extern const uint8_t port_replay_stubs[];
 extern const uint8_t port_replay_return[];
 uint32_t port_replay_jump;
 int port_replay_enter(uint32_t* slot);
 void port_replay_leave(uint32_t* slot);
-/* clang-format off: one instruction a line */
+/* clang-format off */
+#if defined(__x86_64__) && !defined(_WIN32)
+int port_replay_enter_registers(uint64_t* saved);
+uint64_t port_replay_leave_registers(uint64_t value, uint64_t* ret);
 __asm__(
     ".text\n"
     ".p2align 4\n"
-    ".globl " LINK_NAME("port_replay_stubs") "\n" LINK_NAME(
-        "port_replay_stubs") ":\n"
-                             ".rept " PORT_STRING(
-                                 STUBS) "\n"
-                                        ".p2align 3\n"
-                                        "call " LINK_NAME(
-                                            "port_replay_common") "\n"
-                                                                  ".endr\n" LINK_NAME(
-                                                                      "port_replay_common") ":\n"
-                                                                                            "pushal\n"
-                                                                                            "movl %esp, %ebp\n"
-                                                                                            "leal 32(%esp), %eax\n"
-                                                                                            "andl $-16, %esp\n"
-                                                                                            "subl $12, %esp\n"
-                                                                                            "pushl %eax\n"
-                                                                                            "call " LINK_NAME(
-                                                                                                "port_replay_enter") "\n"
-                                                                                                                     "m"
-                                                                                                                     "o"
-                                                                                                                     "v"
-                                                                                                                     "l"
-                                                                                                                     " "
-                                                                                                                     "%"
-                                                                                                                     "e"
-                                                                                                                     "b"
-                                                                                                                     "p"
-                                                                                                                     ","
-                                                                                                                     " "
-                                                                                                                     "%"
-                                                                                                                     "e"
-                                                                                                                     "s"
-                                                                                                                     "p"
-                                                                                                                     "\n"
-                                                                                                                     "t"
-                                                                                                                     "e"
-                                                                                                                     "s"
-                                                                                                                     "t"
-                                                                                                                     "l"
-                                                                                                                     " "
-                                                                                                                     "%"
-                                                                                                                     "e"
-                                                                                                                     "a"
-                                                                                                                     "x"
-                                                                                                                     ","
-                                                                                                                     " "
-                                                                                                                     "%"
-                                                                                                                     "e"
-                                                                                                                     "a"
-                                                                                                                     "x"
-                                                                                                                     "\n"
-                                                                                                                     "p"
-                                                                                                                     "o"
-                                                                                                                     "p"
-                                                                                                                     "a"
-                                                                                                                     "l"
-                                                                                                                     "\n"
-                                                                                                                     "l"
-                                                                                                                     "e"
-                                                                                                                     "a"
-                                                                                                                     "l"
-                                                                                                                     " "
-                                                                                                                     "4"
-                                                                                                                     "("
-                                                                                                                     "%"
-                                                                                                                     "e"
-                                                                                                                     "s"
-                                                                                                                     "p"
-                                                                                                                     ")"
-                                                                                                                     ","
-                                                                                                                     " "
-                                                                                                                     "%"
-                                                                                                                     "e"
-                                                                                                                     "s"
-                                                                                                                     "p"
-                                                                                                                     "\n"
-                                                                                                                     "j"
-                                                                                                                     "n"
-                                                                                                                     "z"
-                                                                                                                     " "
-                                                                                                                     "1"
-                                                                                                                     "f"
-                                                                                                                     "\n"
-                                                                                                                     "j"
-                                                                                                                     "m"
-                                                                                                                     "p"
-                                                                                                                     " "
-                                                                                                                     "*" LINK_NAME(
-                                                                                                                         "port_replay_jump") "\n"
-                                                                                                                                             "1:\n"
-                                                                                                                                             "ret\n"
-                                                                                                                                             ".globl " LINK_NAME("port_replay_return") "\n" LINK_NAME(
-                                                                                                                                                 "port_replay_return") ":\n"
-                                                                                                                                                                       "subl $4, %esp\n"
-                                                                                                                                                                       "pushal\n"
-                                                                                                                                                                       "movl %esp, %ebp\n"
-                                                                                                                                                                       "leal 32(%esp), %eax\n"
-                                                                                                                                                                       "andl $-16, %esp\n"
-                                                                                                                                                                       "subl $12, %esp\n"
-                                                                                                                                                                       "pushl %eax\n"
-                                                                                                                                                                       "call " LINK_NAME(
-                                                                                                                                                                           "port_replay_leave") "\n"
-                                                                                                                                                                                                "movl %ebp, %esp\n"
-                                                                                                                                                                                                "popal\n"
-                                                                                                                                                                                                "ret\n");
+    ".globl port_replay_stubs\n"
+    "port_replay_stubs:\n"
+    ".rept " PORT_STRING(STUBS) "\n"
+    ".p2align 3\n"
+    "call port_replay_common\n"
+    ".endr\n"
+    "port_replay_common:\n"
+    "pushq %rbp\n"
+    "movq %rsp, %rbp\n"
+    "pushq %r9\n"
+    "pushq %r8\n"
+    "pushq %rcx\n"
+    "pushq %rdx\n"
+    "pushq %rsi\n"
+    "pushq %rdi\n"
+    "pushq $0\n" /* the value of a return at once */
+    "movq %rsp, %rdi\n"
+    "andq $-16, %rsp\n"
+    "call port_replay_enter_registers\n"
+    "leaq -56(%rbp), %rsp\n"
+    "testl %eax, %eax\n"
+    "popq %rax\n"
+    "popq %rdi\n"
+    "popq %rsi\n"
+    "popq %rdx\n"
+    "popq %rcx\n"
+    "popq %r8\n"
+    "popq %r9\n"
+    "popq %rbp\n"
+    "leaq 8(%rsp), %rsp\n"
+    "jnz 1f\n"
+    "movl port_replay_jump(%rip), %eax\n"
+    "jmp *%rax\n"
+    "1:\n"
+    "ret\n"
+    ".globl port_replay_return\n"
+    "port_replay_return:\n"
+    "pushq $0\n" /* where to return */
+    "pushq %rbp\n"
+    "movq %rsp, %rbp\n"
+    "movq %rax, %rdi\n"
+    "leaq 8(%rsp), %rsi\n"
+    "andq $-16, %rsp\n"
+    "call port_replay_leave_registers\n"
+    "movq %rbp, %rsp\n"
+    "popq %rbp\n"
+    "ret\n");
+#elif defined(__i386__)
+__asm__(
+    ".text\n"
+    ".p2align 4\n"
+    ".globl " LINK_NAME("port_replay_stubs") "\n"
+    LINK_NAME("port_replay_stubs") ":\n"
+    ".rept " PORT_STRING(STUBS) "\n"
+    ".p2align 3\n"
+    "call " LINK_NAME("port_replay_common") "\n"
+    ".endr\n"
+    LINK_NAME("port_replay_common") ":\n"
+    "pushal\n"
+    "movl %esp, %ebp\n"
+    "leal 32(%esp), %eax\n"
+    "andl $-16, %esp\n"
+    "subl $12, %esp\n"
+    "pushl %eax\n"
+    "call " LINK_NAME("port_replay_enter") "\n"
+    "movl %ebp, %esp\n"
+    "testl %eax, %eax\n"
+    "popal\n"
+    "leal 4(%esp), %esp\n"
+    "jnz 1f\n"
+    "jmp *" LINK_NAME("port_replay_jump") "\n"
+    "1:\n"
+    "ret\n"
+    ".globl " LINK_NAME("port_replay_return") "\n"
+    LINK_NAME("port_replay_return") ":\n"
+    "subl $4, %esp\n"
+    "pushal\n"
+    "movl %esp, %ebp\n"
+    "leal 32(%esp), %eax\n"
+    "andl $-16, %esp\n"
+    "subl $12, %esp\n"
+    "pushl %eax\n"
+    "call " LINK_NAME("port_replay_leave") "\n"
+    "movl %ebp, %esp\n"
+    "popal\n"
+    "ret\n");
+#else
+#    error "the replay's hooks are written for 32-bit x86 and for x86-64's System V ABI"
+#endif
 /* clang-format on */
 
 /* The trace's events (tools/trace.lua), one a line. */
@@ -274,7 +265,9 @@ static int delivering; /* in deliver */
 static uint32_t random_state;
 
 /* The read CdRead gave: its sectors in scratch until the trace's sectors
- * come. */
+ * come. The game reads into the RAM, so a read is never larger; scratch is
+ * the program's own, whose addresses fit the 4 bytes of the game's pointers. */
+static uint8_t read_scratch[4 * RAM_WORDS];
 static struct {
     uint8_t* game;
     uint8_t* scratch;
@@ -988,16 +981,16 @@ int port_replay_enter(uint32_t* slot) {
         if (cd_read.delivered < cd_read.count) {
             end_read();
         }
-        free(cd_read.scratch);
         cd_read.count = args[0];
         cd_read.first = last_wait + 1;
         cd_read.size = (args[2] & 0x30) == 0 ? 2048 : (args[2] & 0x30) == 0x20 ? 2340 : 2328;
-        cd_read.scratch = calloc(cd_read.count, cd_read.size);
         cd_read.game = ram_pointer(args[1]);
         cd_read.delivered = 0;
-        if (!cd_read.scratch || !cd_read.game) {
-            part(e, "the game reads into 0x%08x", (unsigned)args[1]);
+        if (!cd_read.game || cd_read.count > sizeof read_scratch / cd_read.size) {
+            part(e, "the game reads %u sectors into 0x%08x", (unsigned)args[0], (unsigned)args[1]);
         }
+        cd_read.scratch = read_scratch;
+        memset(cd_read.scratch, 0, cd_read.count * cd_read.size);
         args[1] = (uint32_t)(uintptr_t)cd_read.scratch;
         return traced(hook, slot, cls, 0);
     case HOOK_CD_CONTROL:
@@ -1102,6 +1095,45 @@ void port_replay_leave(uint32_t* slot) {
         next_event++;
     }
 }
+
+#ifdef __x86_64__
+/* port_replay_enter over the words the common entry saves: the value of a
+ * return at once, the six registers of the arguments, rbp, the return
+ * address that says which hook and the caller's. Each register whose word
+ * it changes takes it. */
+int port_replay_enter_registers(uint64_t* saved) {
+    enum { VALUE, ARGUMENTS, COUNT = 6, STUB = ARGUMENTS + COUNT + 1, CALLER };
+    uint32_t words[3 + COUNT];
+    int i, at_once;
+    if (saved[CALLER] >> 32) {
+        part(NULL, "code past 4 GiB calls a hooked function");
+    }
+    words[0] = 0;
+    words[1] = (uint32_t)saved[STUB];
+    words[2] = (uint32_t)saved[CALLER];
+    for (i = 0; i < COUNT; i++) {
+        words[3 + i] = (uint32_t)saved[ARGUMENTS + i];
+    }
+    at_once = port_replay_enter(words + 1);
+    saved[VALUE] = words[0];
+    saved[CALLER] = words[2];
+    for (i = 0; i < COUNT; i++) {
+        if (words[3 + i] != (uint32_t)saved[ARGUMENTS + i]) {
+            saved[ARGUMENTS + i] = words[3 + i];
+        }
+    }
+    return at_once;
+}
+
+/* port_replay_leave over the value a hooked function returned, in rax, and
+ * the stack's word for where to return; returns the value the caller gets. */
+uint64_t port_replay_leave_registers(uint64_t value, uint64_t* ret) {
+    uint32_t words[2] = { (uint32_t)value, 0 };
+    port_replay_leave(words + 1);
+    *ret = words[1];
+    return words[0] != (uint32_t)value ? words[0] : value;
+}
+#endif
 
 static int add_hook(int i, const char* name, void* at) {
     if (!at) {

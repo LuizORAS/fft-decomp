@@ -37,7 +37,7 @@ func TestPortABITagDiffers(t *testing.T) {
 		&dwarf.StructField{Name: "len", Type: abiUint(4), ByteOffset: 4},
 		&dwarf.StructField{Name: "r0", Type: abiUint(1), ByteOffset: 8},
 	))
-	lines := portABIDifferences(ps1, wide, "game", "PSY-Z")
+	lines := portABIDifferences(ps1, wide, "game", "PSY-Z", false)
 	want := []string{
 		"8 bytes in game, 12 in PSY-Z",
 		"bit 0: addr (u:, 24 bits) in game, tag (p4, 32 bits) in PSY-Z",
@@ -61,14 +61,14 @@ func TestPortABIBitFieldForms(t *testing.T) {
 		&dwarf.StructField{Name: "_unknown_00", Type: abiUint(4), ByteSize: 4, BitOffset: 8, BitSize: 24},
 		&dwarf.StructField{Name: "_unknown_03", Type: abiUint(4), ByteSize: 4, BitOffset: 0, BitSize: 8},
 	)
-	if lines := portABIDifferences(five, four, "a", "b"); len(lines) != 0 {
+	if lines := portABIDifferences(five, four, "a", "b", false); len(lines) != 0 {
 		t.Fatalf("one layout read as two:\n%s", strings.Join(lines, "\n"))
 	}
 	signed := abiStruct("struct", 4,
 		&dwarf.StructField{Name: "p", Type: abiUint(4), DataBitOffset: 0, BitSize: 24},
 		&dwarf.StructField{Name: "num", Type: abiInt(4), DataBitOffset: 24, BitSize: 8},
 	)
-	if lines := portABIDifferences(five, signed, "a", "b"); strings.Join(lines, "\n") != "bit 24: num (u:, 8 bits) in a, num (s:, 8 bits) in b" {
+	if lines := portABIDifferences(five, signed, "a", "b", false); strings.Join(lines, "\n") != "bit 24: num (u:, 8 bits) in a, num (s:, 8 bits) in b" {
 		t.Fatalf("a signed bit-field against an unsigned one:\n%s", strings.Join(lines, "\n"))
 	}
 }
@@ -82,12 +82,12 @@ func TestPortABIChars(t *testing.T) {
 		}
 		return &dwarf.ArrayType{CommonType: dwarf.CommonType{ByteSize: 2}, Type: &dwarf.UcharType{BasicType: dwarf.BasicType{CommonType: common}}, Count: 2}
 	}
-	if lines := portABIDifferences(plain(false), plain(true), "a", "b"); len(lines) != 0 {
+	if lines := portABIDifferences(plain(false), plain(true), "a", "b", false); len(lines) != 0 {
 		t.Fatalf("a plain char read by its signedness:\n%s", strings.Join(lines, "\n"))
 	}
 	signedChar := &dwarf.CharType{BasicType: dwarf.BasicType{CommonType: dwarf.CommonType{ByteSize: 1, Name: "signed char"}}}
 	unsignedChar := &dwarf.UcharType{BasicType: dwarf.BasicType{CommonType: dwarf.CommonType{ByteSize: 1, Name: "unsigned char"}}}
-	if lines := portABIDifferences(signedChar, unsignedChar, "a", "b"); len(lines) != 1 {
+	if lines := portABIDifferences(signedChar, unsignedChar, "a", "b", false); len(lines) != 1 {
 		t.Fatalf("signed char against unsigned char: %q", lines)
 	}
 }
@@ -102,19 +102,19 @@ func TestPortABISameBytes(t *testing.T) {
 	words := abiStruct("struct", 8,
 		&dwarf.StructField{Name: "tag", Type: abiUint(4)},
 		&dwarf.StructField{Name: "code", Type: abiUint(4), ByteOffset: 4})
-	if !portABISameBytes(halves, words) {
+	if !portABISameBytes(halves, words, false) {
 		t.Fatal("a word's halves read as other bytes")
 	}
 	pointer := abiStruct("struct", 8,
 		&dwarf.StructField{Name: "tag", Type: &dwarf.PtrType{CommonType: dwarf.CommonType{ByteSize: 4}}},
 		&dwarf.StructField{Name: "code", Type: abiUint(4), ByteOffset: 4})
-	if portABISameBytes(halves, pointer) {
+	if portABISameBytes(halves, pointer, false) {
 		t.Fatal("a pointer read as an integer's bytes")
 	}
 	gap := abiStruct("struct", 8,
 		&dwarf.StructField{Name: "tag", Type: abiUint(4)},
 		&dwarf.StructField{Name: "sx", Type: abiInt(2), ByteOffset: 4})
-	if portABISameBytes(halves, gap) {
+	if portABISameBytes(halves, gap, false) {
 		t.Fatal("bytes no field holds read as an integer's")
 	}
 	incomplete := &dwarf.StructType{CommonType: dwarf.CommonType{ByteSize: 0}, Kind: "struct", Incomplete: true}
@@ -134,7 +134,7 @@ func TestPortABIKindsArraysUnions(t *testing.T) {
 	array := func(second dwarf.Type) dwarf.Type {
 		return &dwarf.ArrayType{CommonType: dwarf.CommonType{ByteSize: 8}, Type: pair(second), Count: 2}
 	}
-	lines := portABIDifferences(array(abiInt(2)), array(abiUint(2)), "a", "b")
+	lines := portABIDifferences(array(abiInt(2)), array(abiUint(2)), "a", "b", false)
 	want := "bit 16: [0].b (s2, 16 bits) in a, [0].b (u2, 16 bits) in b\nbit 48: [1].b (s2, 16 bits) in a, [1].b (u2, 16 bits) in b"
 	if strings.Join(lines, "\n") != want {
 		t.Fatalf("differences:\n%s\nwant:\n%s", strings.Join(lines, "\n"), want)
@@ -143,7 +143,7 @@ func TestPortABIKindsArraysUnions(t *testing.T) {
 		&dwarf.StructField{Name: "word", Type: abiUint(4)},
 		&dwarf.StructField{Name: "same", Type: abiUint(4)})
 	single := abiStruct("struct", 4, &dwarf.StructField{Name: "word", Type: abiUint(4)})
-	if lines := portABIDifferences(union, single, "a", "b"); len(lines) != 0 {
+	if lines := portABIDifferences(union, single, "a", "b", false); len(lines) != 0 {
 		t.Fatalf("a union's members at one place read apart:\n%s", strings.Join(lines, "\n"))
 	}
 }
@@ -180,5 +180,62 @@ func TestPortABISources(t *testing.T) {
 	}
 	if got, want := includes("psyz.c"), "#include \"libgpu.h\""; got != want {
 		t.Fatalf("psyz.c includes:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// What of a function's values the game's code would pass apart in a 64-bit
+// program.
+func TestPortWideValue(t *testing.T) {
+	pointer := func(to dwarf.Type) dwarf.Type {
+		return &dwarf.PtrType{CommonType: dwarf.CommonType{ByteSize: 8}, Type: to}
+	}
+	for _, test := range []struct {
+		what string
+		t    dwarf.Type
+		wide bool
+	}{
+		{"int", abiInt(4), false},
+		{"long", abiTypedef("s64", abiInt(8)), true},
+		{"unsigned long", abiUint(8), true},
+		{"void*", pointer(&dwarf.VoidType{}), false},
+		{"int*", pointer(abiInt(4)), false},
+		{"long*", pointer(abiInt(8)), true},
+		{"u_long**", pointer(pointer(abiUint(4))), true},
+		{"RECT*", pointer(abiStruct("struct", 8)), false},
+	} {
+		if got := portWideValue(test.t, false); got != test.wide {
+			t.Errorf("%s: %v, want %v", test.what, got, test.wide)
+		}
+	}
+}
+
+// In a 64-bit program the game's pointers have 4 bytes and PSY-Z's 8: a
+// record of PSY-Z's holds one as a word, and a type that is a pointer is
+// passed in a register.
+func TestPortABIWidePointers(t *testing.T) {
+	pointer := func(size int64) dwarf.Type {
+		return &dwarf.PtrType{CommonType: dwarf.CommonType{ByteSize: size}, Type: &dwarf.VoidType{}}
+	}
+	record := func(next dwarf.Type) dwarf.Type {
+		return abiStruct("struct", 4+next.Size(), &dwarf.StructField{Name: "size", Type: abiInt(4)},
+			&dwarf.StructField{Name: "next", Type: next, ByteOffset: 4})
+	}
+	for _, test := range []struct {
+		what       string
+		game, psyz dwarf.Type
+		wide, same bool
+	}{
+		{"a word for a pointer", record(pointer(4)), record(abiUint(4)), true, true},
+		{"a word for a pointer in a 32-bit program", record(pointer(4)), record(abiUint(4)), false, false},
+		{"a signed word for a pointer", record(pointer(4)), record(abiInt(4)), true, false},
+		{"a pointer of 8 bytes in a record", record(pointer(4)), record(pointer(8)), true, false},
+		{"a callback's type", abiTypedef("CdlCB", pointer(4)), abiTypedef("CdlCB", pointer(8)), true, true},
+	} {
+		if lines := portABIDifferences(test.game, test.psyz, "game", "PSY-Z", test.wide); (len(lines) == 0) != test.same {
+			t.Errorf("%s: %q", test.what, lines)
+		}
+	}
+	if !portABISameBytes(record(pointer(4)), record(abiInt(4)), true) || portABISameBytes(record(pointer(4)), record(abiInt(4)), false) {
+		t.Error("the same bytes, a pointer against a signed word")
 	}
 }

@@ -11,6 +11,9 @@ An entry an edition changes keeps describing the retail code and ends with
 - `StCdInterrupt`: without `CdlModeSize1`, it skips the local disc-position read but still copies the uninitialized four bytes into the ring descriptor.
 - `sprintf`: unchecked precision and zero padding can overrun its 512-byte temporary segment buffer.
 - `src/lib/psyq/libgpu/FntPrint.c`: unsupported conversions leave the field length undefined; the count limit is checked after writing, and oversized hexadecimal widths can overrun the 512-byte temporary buffer.
+  It finds its arguments by walking the stack from the format on, where a machine that
+  passes the first ones in registers (x86-64) does not have them. Fixed under `PORT`:
+  the compiler finds them (`psx/stdarg.h`).
 - `DecDCTvlc`: the pause path saves its Y predictor at `0x80073f34`, overwriting the first four bytes of the overlapping birthday month-length table. Nothing calls `DecDCTvlcSize`, so the output limit keeps its initial 0xffffff 16-bit values and no frame pauses.
 - EFFECT native renderers: `battle_effect_step_emitter_timeline` sets phase 3 when a callback's keyframe window has two frames left, even if init never ran; the destroy path then reads its latch through the null work slot, `0x200` to `0x3788` bytes into kernel RAM. A nonzero word there ends the phase at once; a zero one is set to 1, over the kernel, and the phase ends on the next call, the window's last. OpenBIOS holds zero there for `effect_update_single_ring_mesh`, `effect_update_dome_mesh` and `effect_update_wave_mesh` and a nonzero word for the other twelve: `effect_update_anchored_polar_mesh`, `effect_update_particle_ribbon_long`, `effect_update_particle_ribbon_short`, `effect_update_particle_trails`, `effect_update_polar_mesh`, `effect_update_ring_mesh`, `effect_update_ring_stack_mesh`, `effect_update_tentacle_mesh`, `effect_update_textured_quad_grid_2x2`, `effect_update_textured_quad_grid_4x4`, `effect_update_textured_quad_grid_8x8` and `effect_update_tube_mesh`; Sony's kernel was not read. Fixed under `PORT`: with no work block the phase ends at once.
 - `src/battle/camera_store_state_to_script_variables.c`: all three zoom
@@ -43,6 +46,7 @@ An entry an edition changes keeps describing the retail code and ends with
   value past the roster gives a null unit, whose job is read from kernel RAM. War
   of the Lions (PSP) does the same.
   Fixed under `FIX_BUGS`: the check tests each unit sent.
+  Fixed under `PORT`: without that change, the RAM's start stands for a null unit.
 - `src/wldcore/wldcore_sound_novel_calculate_completion_percent.c` (no caller): counts 0x1000 bits
   from `g_main_sound_novel_section_bits`, which holds 1280 (40 words), so it also counts the
   Move-Find item flags and most of the poached item quantities stored after it.
@@ -86,6 +90,8 @@ An entry an edition changes keeps describing the retail code and ends with
   secondary-data pointer stays uninitialized, yet its `flags_3` is read before
   the item test.
   Fixed under `FIX_BUGS`: both test the item id first.
+  Fixed under `PORT`: without that change, the pointer is null for an item, and the
+  RAM's start stands for it.
 - `src/battle/battle_map_load_mesh_variant.c`: scales the mesh header's color
   palette byte offset by four, placing the palette read past most mesh files.
   Its wait step tests `main_file_is_still_loading() != 0`, the reverse of the
@@ -1708,10 +1714,12 @@ through headers.
 ## Pointers held in 32-bit integers
 
 The PS1's pointers and `s32` are both 32 bits wide, so some code passes or
-computes addresses as integers. The port is a 32-bit program, where the two are
-as wide as each other too, so this code works there as it is. A 64-bit build
-must give these pointer types, or keep the addresses below 4 GiB and widen them
-without a sign (an `s32` that holds a RAM address is negative).
+computes addresses as integers. A build with 8-byte pointers must give these
+pointer types, or keep the addresses below 4 GiB and widen them without a sign
+(an `s32` that holds a RAM address is negative).
+Fixed under `PORT`: the game's code has 4-byte pointers in the 64-bit program
+too (GCC's `-mx32`), and everything it touches lies below 4 GiB, so this code
+works there as it is.
 
 - The thread parameters (`thread_t.function_parameter_1`..`_4`, and the
   `*_thread_get_current_parameter_*` getters) are `s32` but often carry record

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,6 +54,44 @@ func TestPortMemoryForms(t *testing.T) {
 	header := string(portMemoryFormsHeader("linux32", forms[:1]))
 	if !strings.Contains(header, `{3, {0x8b, 0x4e, 0x1c}, 6, -1, 1, 28, "mov 0x1c(%esi),%ecx"},`) {
 		t.Fatalf("header:\n%s", header)
+	}
+}
+
+// x86-64's: an address through a register's low half takes a prefix, one
+// through r8 to r15 a bit of another, and each is a form of its own.
+func TestPortMemoryFormsWide(t *testing.T) {
+	disassembly := strings.Join([]string{
+		"CMakeFiles/fft.dir/work/src/battle/a.c.o:     file format elf64-x86-64",
+		"0000000000000000 <battle_a>:",
+		"   0:\t8b 4e 1c                                        \tmov    0x1c(%rsi),%ecx",
+		"   3:\t67 8b 4e 1c                                     \tmov    0x1c(%esi),%ecx",
+		"   7:\t41 8b 4c 24 1c                                  \tmov    0x1c(%r12),%ecx",
+		"   c:\t67 45 8b 4c 24 1c                               \tmov    0x1c(%r12d),%r9d",
+		"  12:\t8b 48 08                                        \tmov    0x8(%rax),%ecx",
+		"  15:\t8b 05 00 00 00 00                               \tmov    0x0(%rip),%eax        # 1b <battle_a+0x1b>",
+		"\t\t\t17: R_X86_64_PC32\tg_battle_table-0x4",
+		"  1b:\t8b 44 24 04                                     \tmov    0x4(%rsp),%eax",
+		"  1f:\t66 2e 0f 1f 84 00 00 00 00 00                   \tcs nopw 0x0(%rax,%rax,1)",
+		"  29:\tf3 a5                                           \trep movsl %ds:(%rsi),%es:(%rdi)",
+	}, "\n")
+	forms, err := portMemoryForms([]byte(disassembly))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, form := range forms {
+		got = append(got, fmt.Sprintf("%s: %d", form.text, form.base))
+	}
+	want := "mov 0x1c(%rsi),%ecx: 6; mov 0x1c(%esi),%ecx: 6; mov 0x1c(%r12),%ecx: 12; mov 0x1c(%r12d),%r9d: 12"
+	if strings.Join(got, "; ") != want {
+		t.Fatalf("got %s, want %s", strings.Join(got, "; "), want)
+	}
+	if _, err := portMemoryForms([]byte("   0:\t8b 4e 1c \tmov    0x1c(%zmm1),%ecx")); err == nil {
+		t.Fatal("an address through no general register")
+	}
+	divisions := portCPUDivisions([]byte("0000000000000000 <battle_a>:\n   0:\t48 f7 f9 \tidiv   %rcx\n   3:\t48 f7 7e 08 \tidivq  0x8(%rsi)"))
+	if strings.Join(divisions, "; ") != "battle_a: idiv %rcx; battle_a: idivq 0x8(%rsi)" {
+		t.Fatalf("divisions: %q", divisions)
 	}
 }
 

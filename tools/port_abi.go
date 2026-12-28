@@ -48,6 +48,16 @@ var portABIViews = map[string]string{
 	"struct DIRENTRY": "include/psx names the first word (head) of the last 8 bytes, which PSY-Z's keeps whole (system[8]); the game's code reads neither",
 }
 
+// portABIWideViews are the types the two sides may lay out apart in a 64-bit
+// program, each with why.
+var portABIWideViews = map[string]string{
+	"va_list":              portABIOwnArguments,
+	"__builtin_va_list":    portABIOwnArguments,
+	"struct __va_list_tag": portABIOwnArguments,
+}
+
+const portABIOwnArguments = "each side reads its own functions' arguments, and passes no list of them to the other"
+
 // portABISources returns the probes' sources: the game's includes each
 // header of include/psx but the register views (abi) and the instructions
 // written in line (inline), and PSY-Z's each of its own headers of the same
@@ -198,9 +208,15 @@ func portABILayout(t dwarf.Type) (int64, []portABIScalar) {
 	return t.Size(), out
 }
 
-// portABIDifferences returns how b's layout differs from a's, a line each,
-// or nothing when they agree.
-func portABIDifferences(a, b dwarf.Type, sideA, sideB string) []string {
+// portABIDifferences returns how b's layout, PSY-Z's, differs from a's, the
+// game's, a line each, or nothing when they agree. In a 64-bit program (wide)
+// the game's pointers have 4 bytes and PSY-Z's 8: a type that is a pointer is
+// passed in a register, which holds either, and a record of PSY-Z's holds a
+// pointer of the game's as a word (PSYZ_WORD_POINTER).
+func portABIDifferences(a, b dwarf.Type, sideA, sideB string, wide bool) []string {
+	if wide && portABIPointer(a) && portABIPointer(b) {
+		return nil
+	}
 	sizeA, scalarsA := portABILayout(a)
 	sizeB, scalarsB := portABILayout(b)
 	var lines []string
@@ -224,7 +240,8 @@ func portABIDifferences(a, b dwarf.Type, sideA, sideB string) []string {
 			lines = append(lines, fmt.Sprintf("bit %d: %s only in %s", scalarsB[j].bit, describe(scalarsB[j]), sideB))
 			j++
 		default:
-			if scalarsA[i].bits != scalarsB[j].bits || scalarsA[i].kind != scalarsB[j].kind {
+			word := wide && scalarsA[i].kind == "p4" && scalarsB[j].kind == "u4"
+			if scalarsA[i].bits != scalarsB[j].bits || scalarsA[i].kind != scalarsB[j].kind && !word {
 				lines = append(lines, fmt.Sprintf("bit %d: %s in %s, %s in %s", scalarsA[i].bit, describe(scalarsA[i]), sideA, describe(scalarsB[j]), sideB))
 			}
 			i++
@@ -232,6 +249,18 @@ func portABIDifferences(a, b dwarf.Type, sideA, sideB string) []string {
 		}
 	}
 	return lines
+}
+
+// portABIPointer reports whether t is a pointer, by whatever name.
+func portABIPointer(t dwarf.Type) bool {
+	for {
+		typedef, ok := t.(*dwarf.TypedefType)
+		if !ok {
+			_, ok = t.(*dwarf.PtrType)
+			return ok
+		}
+		t = typedef.Type
+	}
 }
 
 // portABIInteger reports whether kind is a whole integer's: s, u, c or e and
@@ -242,13 +271,14 @@ func portABIInteger(kind string) bool {
 
 // portABISameBytes reports whether a and b hold the same bytes split
 // otherwise: the same size, the same scalars other than whole integers, and
-// the same bits in runs of whole integers.
-func portABISameBytes(a, b dwarf.Type) bool {
+// the same bits in runs of whole integers, a 4-byte pointer of a 64-bit
+// program's (wide) being a word (portABIDifferences).
+func portABISameBytes(a, b dwarf.Type, wide bool) bool {
 	runs := func(t dwarf.Type) (int64, []portABIScalar) {
 		size, scalars := portABILayout(t)
 		var out []portABIScalar
 		for _, scalar := range scalars {
-			if !portABIInteger(scalar.kind) {
+			if !portABIInteger(scalar.kind) && !(wide && scalar.kind == "p4") {
 				out = append(out, portABIScalar{scalar.bit, scalar.bits, scalar.kind, ""})
 				continue
 			}
@@ -277,19 +307,9 @@ func portABISameBytes(a, b dwarf.Type) bool {
 // compilation unit: each typedef, and each struct, union and enum by its
 // tag.
 func portABITypes(program, source string) (map[string]dwarf.Type, error) {
-	var data *dwarf.Data
-	if file, err := elf.Open(program); err == nil {
-		defer file.Close()
-		if data, err = file.DWARF(); err != nil {
-			return nil, fmt.Errorf("%s: %w", program, err)
-		}
-	} else if file, err := pe.Open(program); err == nil {
-		defer file.Close()
-		if data, err = file.DWARF(); err != nil {
-			return nil, fmt.Errorf("%s: %w", program, err)
-		}
-	} else {
-		return nil, fmt.Errorf("%s is neither ELF nor PE", program)
+	data, err := portDebugInformation(program)
+	if err != nil {
+		return nil, err
 	}
 	reader := data.Reader()
 	types := map[string]dwarf.Type{}
@@ -365,6 +385,7 @@ func (p project) checkPortABI(dir, target string, jobs int) error {
 		}
 		return fmt.Errorf("port %s: the probes of the types the game's code and PSY-Z both define do not build (%s): %v", target, p.relative(log), err)
 	}
+	wide := portTargetWide(target)
 	var sides [2]map[string]dwarf.Type
 	for i, probe := range portABIProbes {
 		library := filepath.Join(dir, probe.target+".so")
@@ -388,8 +409,12 @@ func (p project) checkPortABI(dir, target string, jobs int) error {
 	fmt.Fprintf(&report, "The types both include/psx (the game's code) and PSY-Z define, as %s builds them: %d.\n", target, len(common))
 	var differ, views []string
 	for _, name := range common {
-		lines := portABIDifferences(sides[0][name], sides[1][name], portABIProbes[0].side, portABIProbes[1].side)
+		lines := portABIDifferences(sides[0][name], sides[1][name], portABIProbes[0].side, portABIProbes[1].side, wide)
 		why, view := portABIViews[name]
+		if why, ok := portABIWideViews[name]; ok && wide {
+			fmt.Fprintf(&report, "%s: not compared: %s\n", name, why)
+			continue
+		}
 		switch {
 		case len(lines) == 0 && !view:
 			fmt.Fprintf(&report, "%s: the same\n", name)
@@ -398,7 +423,7 @@ func (p project) checkPortABI(dir, target string, jobs int) error {
 			differ = append(differ, name)
 			fmt.Fprintf(&report, "%s: the same, though portABIViews lists it\n", name)
 			continue
-		case view && portABISameBytes(sides[0][name], sides[1][name]):
+		case view && portABISameBytes(sides[0][name], sides[1][name], wide):
 			views = append(views, name)
 			fmt.Fprintf(&report, "%s: the same bytes, split otherwise: %s\n", name, why)
 		default:
@@ -432,4 +457,155 @@ func (p project) checkPortABI(dir, target string, jobs int) error {
 	fmt.Printf("port %s: the %d types both include/psx and PSY-Z define are laid out alike, %d of them split otherwise over the same bytes (%s)\n",
 		target, len(common), len(views), p.relative(reportPath))
 	return nil
+}
+
+// portWideValue reports whether a value of type t, or what it points to when
+// pointed, takes 8 bytes: a 64-bit integer, as PSY-Z's long is on 64-bit
+// Linux, a pointer in memory, or a double.
+func portWideValue(t dwarf.Type, pointed bool) bool {
+	switch t := t.(type) {
+	case *dwarf.TypedefType:
+		return portWideValue(t.Type, pointed)
+	case *dwarf.QualType:
+		return portWideValue(t.Type, pointed)
+	case *dwarf.PtrType:
+		return pointed && t.Size() > 4 || portWideValue(t.Type, true)
+	case *dwarf.IntType, *dwarf.UintType, *dwarf.EnumType, *dwarf.FloatType:
+		return t.Size() > 4
+	}
+	return false
+}
+
+// portWideFunctions reads the definitions of the functions of names in a
+// program's debug information and returns those that take or return a value
+// of 8 bytes, or a pointer to one, with what does, and the names it has no
+// definition of.
+func portWideFunctions(program string, names map[string]bool) (wide, missing []string, err error) {
+	data, err := portDebugInformation(program)
+	if err != nil {
+		return nil, nil, err
+	}
+	found := map[string]bool{}
+	reader := data.Reader()
+	valueType := func(entry *dwarf.Entry) (dwarf.Type, error) {
+		offset, ok := entry.Val(dwarf.AttrType).(dwarf.Offset)
+		if !ok {
+			return &dwarf.VoidType{}, nil
+		}
+		return data.Type(offset)
+	}
+	for {
+		entry, err := reader.Next()
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", program, err)
+		}
+		if entry == nil {
+			break
+		}
+		if entry.Tag == dwarf.TagCompileUnit || entry.Tag == 0 {
+			continue
+		}
+		name, _ := entry.Val(dwarf.AttrName).(string)
+		external, _ := entry.Val(dwarf.AttrExternal).(bool)
+		declaration, _ := entry.Val(dwarf.AttrDeclaration).(bool)
+		if entry.Tag != dwarf.TagSubprogram || !names[name] || !external || declaration || found[name] {
+			if entry.Children {
+				reader.SkipChildren()
+			}
+			continue
+		}
+		found[name] = true
+		result, err := valueType(entry)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %s: %w", program, name, err)
+		}
+		if portWideValue(result, false) {
+			wide = append(wide, fmt.Sprintf("%s returns %s", name, result))
+		}
+		for entry.Children {
+			child, err := reader.Next()
+			if err != nil {
+				return nil, nil, fmt.Errorf("%s: %s: %w", program, name, err)
+			}
+			if child == nil || child.Tag == 0 {
+				break
+			}
+			if child.Children {
+				reader.SkipChildren()
+			}
+			if child.Tag != dwarf.TagFormalParameter {
+				continue
+			}
+			parameter, err := valueType(child)
+			if err != nil {
+				return nil, nil, fmt.Errorf("%s: %s: %w", program, name, err)
+			}
+			if portWideValue(parameter, false) {
+				called, _ := child.Val(dwarf.AttrName).(string)
+				wide = append(wide, fmt.Sprintf("%s takes %s %s", name, parameter, called))
+			}
+		}
+	}
+	for name := range names {
+		if !found[name] {
+			missing = append(missing, name)
+		}
+	}
+	sort.Strings(wide)
+	sort.Strings(missing)
+	return wide, missing, nil
+}
+
+// checkPortPsyzFunctions checks that the functions of PSY-Z the game's code
+// calls take and return what that code passes: words of 4 bytes and
+// pointers to them. In a 64-bit program an 8-byte integer's upper half is not
+// the sign the game's word has, and through a pointer to one PSY-Z would
+// write past the game's variable.
+func (p project) checkPortPsyzFunctions(dir, target string, link *portLink) error {
+	program := filepath.Join(dir, portProgramName)
+	if _, err := os.Stat(program + ".exe"); err == nil {
+		program += ".exe"
+	}
+	names := map[string]bool{}
+	for _, name := range link.psyq[portPsyqPSYZ] {
+		names[name] = true
+	}
+	for _, renamed := range link.psyq[portPsyqRenamed] {
+		_, name, _ := strings.Cut(renamed, ": ")
+		names[name] = true
+	}
+	wide, missing, err := portWideFunctions(program, names)
+	if err != nil {
+		return fmt.Errorf("port %s: %w", target, err)
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("port %s: no definition in the debug information of %d functions PSY-Z gives the game: %s", target, len(missing), strings.Join(missing, ", "))
+	}
+	if len(wide) > 0 {
+		return fmt.Errorf("port %s: functions PSY-Z gives the game hold values of 8 bytes where the game's code has 4:\n  %s", target, strings.Join(wide, "\n  "))
+	}
+	fmt.Printf("port %s: the %d functions PSY-Z gives the game take and return values of 4 bytes, or pointers to such\n", target, len(names))
+	return nil
+}
+
+// portDebugInformation reads the DWARF of an ELF or PE file.
+func portDebugInformation(program string) (*dwarf.Data, error) {
+	if file, err := elf.Open(program); err == nil {
+		defer file.Close()
+		data, err := file.DWARF()
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", program, err)
+		}
+		return data, nil
+	}
+	file, err := pe.Open(program)
+	if err != nil {
+		return nil, fmt.Errorf("%s is neither ELF nor PE", program)
+	}
+	defer file.Close()
+	data, err := file.DWARF()
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", program, err)
+	}
+	return data, nil
 }

@@ -20,9 +20,6 @@ import (
 	"time"
 )
 
-// portRouteTarget is the port target whose program the image runs.
-const portRouteTarget = "linux32"
-
 // portRouteEnd is the line the program ends the route with, status 4.
 const portRouteEnd = "port: the route's last step ends at frame "
 
@@ -94,16 +91,18 @@ var portRouteSessions = []portRouteSession{
 }
 
 // portRouteCommand is make port-route: after make build EDITION=port, the
-// route in build/port/linux32/route, each session's output, pictures and the
+// route of a port target's program, linux32's unless named, in
+// build/port/TARGET/route, each session's output, pictures and the
 // card there.
 func (p project) portRouteCommand(args []string) error {
 	flags := flag.NewFlagSet("port-route", flag.ContinueOnError)
 	name := flags.String("edition", "port", "the edition that builds PORT whose program runs the route")
+	target := flags.String("port-target", portDefaultTarget, "the port target whose program runs")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
-		return errors.New("usage: tools port-route [--edition=E]")
+		return errors.New("usage: tools port-route [--edition=E] [--port-target=T]")
 	}
 	config, err := p.loadProjectConfig()
 	if err != nil {
@@ -113,13 +112,13 @@ func (p project) portRouteCommand(args []string) error {
 	if port == nil {
 		return fmt.Errorf("edition %s does not build PORT", *name)
 	}
-	if !portRunsHere(portRouteTarget) {
-		return fmt.Errorf("the route runs the %s program, which this system does not run: make port-route runs it in the port's image", portRouteTarget)
+	if !portRunsHere(*target) {
+		return fmt.Errorf("the route runs the %s program, which this system does not run: make port-route runs it in the port's image", *target)
 	}
-	dir := filepath.Join(p.root, "build", port.Name, portRouteTarget)
+	dir := filepath.Join(p.root, "build", port.Name, *target)
 	program := filepath.Join(dir, portProgramName)
 	if _, err := os.Stat(program); err != nil {
-		return fmt.Errorf("no program %s: make build EDITION=%s PORT_TARGET=%s builds it", p.relative(program), port.Name, portRouteTarget)
+		return fmt.Errorf("no program %s: make build EDITION=%s PORT_TARGET=%s builds it", p.relative(program), port.Name, *target)
 	}
 	bin := filepath.Join(p.root, targetInput)
 	if _, err := os.Stat(bin); err != nil {

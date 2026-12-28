@@ -38,21 +38,53 @@ var (
 	// operands.
 	portInstructionLine = regexp.MustCompile(`^\s+[0-9a-f]+:\t((?:[0-9a-f]{2} )+)\s*\t(\S+)\s*(.*)$`)
 	portFunctionLine    = regexp.MustCompile(`^[0-9a-f]+ <(.+)>:$`)
-	portDivisionName    = regexp.MustCompile(`^i?div[bwl]?$`)
+	portDivisionName    = regexp.MustCompile(`^i?div[bwlq]?$`)
 	portMemoryOperand   = regexp.MustCompile(`(-?0x[0-9a-f]+)?\((?:%(\w+))?(?:,%(\w+)(?:,(\d))?)?\)`)
 	portSymbolNote      = regexp.MustCompile(`\s*<[^>]*>`)
-	portRegisterName    = regexp.MustCompile(`%[a-z]+`)
+	portRegisterName    = regexp.MustCompile(`%[a-z]+[0-9]*[a-z]*`)
+	portWideRegister    = regexp.MustCompile(`^%r([0-9]*)([a-z]*)$`)
 	portNumber          = regexp.MustCompile(`-?0x[0-9a-f]+|\b\d+\b`)
-	portRegisters       = map[string]int{"eax": 0, "ecx": 1, "edx": 2, "ebx": 3, "esp": 4, "ebp": 5, "esi": 6, "edi": 7}
+	portRegisters       = portRegisterNumbers()
 )
+
+// portRegisterNumbers numbers the registers an address takes as x86 encodes
+// them: eax to edi, and on x86-64 rax to rdi and r8 to r15 with their low
+// halves r8d to r15d.
+func portRegisterNumbers() map[string]int {
+	numbers := map[string]int{}
+	for number, name := range []string{"ax", "cx", "dx", "bx", "sp", "bp", "si", "di"} {
+		numbers["e"+name], numbers["r"+name] = number, number
+	}
+	for number := 8; number < 16; number++ {
+		numbers[fmt.Sprintf("r%d", number)], numbers[fmt.Sprintf("r%dd", number)] = number, number
+	}
+	return numbers
+}
+
+// portRegisterClass is what a form's shape says of a register: R for one of
+// 32-bit x86's, and on x86-64 Q for a whole one, whose address needs no
+// prefix, with X for r8 to r15, which take the REX prefix's bits.
+func portRegisterClass(name string) string {
+	match := portWideRegister.FindStringSubmatch(name)
+	switch {
+	case match == nil:
+		return "R"
+	case match[1] == "":
+		return "Q"
+	case match[2] == "":
+		return "QX"
+	}
+	return "RX"
+}
 
 // portMemoryForms returns the forms of memory access in a disassembly, in
 // the order it shows them. A displacement a relocation completes (a global's
 // address, past which an index can reach a mirror) keeps the object's
 // addend. It leaves out what the handler never meets or meets otherwise: an
-// address through esp (the stack) or through no register (a global), lea
-// and the nops (no access), control transfers (a call through memory is the
-// test's own case) and the string instructions (also its own).
+// address through the stack pointer, through no register or relative to the
+// instruction (a global), lea and the nops (no access), control transfers (a
+// call through memory is the test's own case) and the string instructions
+// (also its own).
 func portMemoryForms(disassembly []byte) ([]portMemoryForm, error) {
 	seen := map[string]bool{}
 	var forms []portMemoryForm
@@ -64,16 +96,21 @@ func portMemoryForms(disassembly []byte) ([]portMemoryForm, error) {
 		mnemonic := match[2]
 		operands := strings.TrimSpace(portSymbolNote.ReplaceAllString(match[3], ""))
 		if mnemonic == "lea" || !strings.Contains(operands, "(") ||
-			strings.HasPrefix(mnemonic, "nop") || strings.HasPrefix(mnemonic, "j") ||
+			strings.HasPrefix(mnemonic, "nop") || strings.Contains(operands, "nop") || strings.HasPrefix(mnemonic, "j") ||
 			strings.HasPrefix(mnemonic, "call") || strings.HasPrefix(mnemonic, "rep") || mnemonic == "lock" ||
-			strings.Contains(operands, "%ds:(%esi)") || strings.Contains(operands, "%es:(%edi)") {
+			strings.Contains(operands, "%ds:(") || strings.Contains(operands, "%es:(") {
 			continue
 		}
 		operand := portMemoryOperand.FindStringSubmatch(operands)
-		if operand == nil || operand[2] == "esp" || operand[2] == "" && operand[3] == "" {
+		if operand == nil || operand[2] == "esp" || operand[2] == "rsp" || operand[2] == "rip" || operand[2] == "" && operand[3] == "" {
 			continue
 		}
-		shape := mnemonic + " " + portNumber.ReplaceAllString(portRegisterName.ReplaceAllString(operands, "R"), "N")
+		for _, name := range operand[2:4] {
+			if _, ok := portRegisters[name]; name != "" && !ok {
+				return nil, fmt.Errorf("%q: an address through %%%s", line, name)
+			}
+		}
+		shape := mnemonic + " " + portNumber.ReplaceAllString(portRegisterName.ReplaceAllStringFunc(operands, portRegisterClass), "N")
 		if seen[shape] {
 			continue
 		}
@@ -182,7 +219,11 @@ func disassemblePortObjects(objdump string, objects []string, jobs int) ([]byte,
 // runs Linux on x86 (its 32-bit libraries included); a Windows program
 // runs on Windows.
 func portRunsHere(target string) bool {
-	return target == "linux32" && runtime.GOOS == "linux" && (runtime.GOARCH == "amd64" || runtime.GOARCH == "386")
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	return target == "linux32" && (runtime.GOARCH == "amd64" || runtime.GOARCH == "386") ||
+		target == "linux64" && runtime.GOARCH == "amd64"
 }
 
 // portGameObjects is where CMake writes the objects of the game's code, the

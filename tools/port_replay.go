@@ -27,9 +27,6 @@ import (
 	"time"
 )
 
-// portReplayTarget is the port target whose program the image runs.
-const portReplayTarget = "linux32"
-
 // portReplayShown is how many of a wait's words the comparison lists, and
 // portReplayWaits how many waits whose words change it lists.
 const (
@@ -80,19 +77,21 @@ var portReplaySessions = map[string]portReplaySession{
 
 // portReplayCommand is make port-replay: after make trace EDITION=dc
 // SESSION=S (without the edition for the original game) and make build
-// EDITION=port, the replay in build/port/linux32/replay/S (replay/original/S): the events and names it follows, the
+// EDITION=port, the replay of a port target's program, linux32's unless
+// named, in build/port/TARGET/replay/S (replay/original/S): the events and names it follows, the
 // program's output (replay.out), its RAM (ram.bin), the comparison
 // (compare.txt) and the session's card (memcard1.mcd).
 func (p project) portReplayCommand(args []string) error {
 	flags := flag.NewFlagSet("port-replay", flag.ContinueOnError)
 	name := flags.String("edition", "port", "the edition that builds PORT whose program follows the trace")
 	session := flags.String("session", "orbonne", "the trace's session: "+strings.Join(traceSessions, ", "))
+	target := flags.String("port-target", portDefaultTarget, "the port target whose program runs")
 	original := flags.Bool("original", false, "run the program as the original game, over the original disc's trace")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 || !slices.Contains(traceSessions, *session) {
-		return errors.New("usage: tools port-replay [--edition=E] [--session=" + strings.Join(traceSessions, "|") + "] [--original]")
+		return errors.New("usage: tools port-replay [--edition=E] [--session=" + strings.Join(traceSessions, "|") + "] [--port-target=T] [--original]")
 	}
 	config, err := p.loadProjectConfig()
 	if err != nil {
@@ -106,13 +105,13 @@ func (p project) portReplayCommand(args []string) error {
 	if base == nil {
 		return fmt.Errorf("no PS1 edition builds edition %s's options without PORT", port.Name)
 	}
-	if !portRunsHere(portReplayTarget) {
-		return fmt.Errorf("the replay runs the %s program, which this system does not run: make port-replay runs it in the port's image", portReplayTarget)
+	if !portRunsHere(*target) {
+		return fmt.Errorf("the replay runs the %s program, which this system does not run: make port-replay runs it in the port's image", *target)
 	}
-	dir := filepath.Join(p.root, "build", port.Name, portReplayTarget)
+	dir := filepath.Join(p.root, "build", port.Name, *target)
 	program := filepath.Join(dir, portProgramName)
 	if _, err := os.Stat(program); err != nil {
-		return fmt.Errorf("no program %s: make build EDITION=%s PORT_TARGET=%s builds it", p.relative(program), port.Name, portReplayTarget)
+		return fmt.Errorf("no program %s: make build EDITION=%s PORT_TARGET=%s builds it", p.relative(program), port.Name, *target)
 	}
 	bin := filepath.Join(p.root, targetInput)
 	if _, err := os.Stat(bin); err != nil {

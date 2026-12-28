@@ -241,47 +241,69 @@ int port_run_tap(const char* list) {
 }
 
 /* The hooks. A function's first bytes jump to a stub (hook_stub_N), which
- * keeps the stack pointer the function was entered with, saves the
- * registers and calls hook_hit; hook_hit puts the function's bytes back and
- * calls the hook's handler with the function's arguments, then the stub
- * gives the registers back and jumps to the function, which runs as it was
- * called. A hook the game may hit again is set again at the next frame. The
- * stubs are 32-bit x86's, whose arguments are the words above the return
- * address. */
-#if !defined(__i386__)
-#    error "the run's hooks are written for 32-bit x86"
-#endif
+ * saves the registers and calls hook_hit; hook_hit puts the function's bytes
+ * back and calls the hook's handler with the function's arguments, then the
+ * stub gives the registers back and jumps to the function, which runs as it
+ * was called. A hook the game may hit again is set again at the next frame.
+ * The arguments are the words above the return address on 32-bit x86 and the
+ * first six registers of the System V ABI on x86-64, where the stub saves
+ * them, a word each. */
 enum { HOOK_STEP, HOOK_TURN_MENU, HOOK_EFFECT_REQUEST, HOOK_DEPLOY, HOOK_MAP_CURSOR, HOOKS };
 typedef struct {
     uint8_t* at;
     uint8_t saved[5];
     int set, again, set_next_frame;
-    void (*on_hit)(uint32_t* arguments);
+    void (*on_hit)(uintptr_t* arguments);
 } hook_t;
 static hook_t hooks[HOOKS];
 void* port_run_hook_targets[HOOKS];
-uint32_t port_run_hook_stack;
-void port_run_hook_hit(int index);
+void port_run_hook_hit(int index, uintptr_t* arguments);
 
-#define HOOK_STUB(i)                                                                                                      \
-    ".globl " LINK_NAME("port_run_hook_stub_" #i) "\n" LINK_NAME(                                                         \
-        "port_run_hook_stub_" #i) ":\n"                                                                                   \
-                                  "movl %esp, " LINK_NAME(                                                                \
-                                      "port_run_hook_stack") "\n"                                                         \
-                                                             "pushal\n"                                                   \
-                                                             "movl %esp, %ebp\n"                                          \
-                                                             "andl $-16, %esp\n"                                          \
-                                                             "subl $12, %esp\n"                                           \
-                                                             "pushl $" #i "\n"                                            \
-                                                             "call " LINK_NAME(                                           \
-                                                                 "port_run_hook_hit") "\n"                                \
-                                                                                      "movl %ebp, %esp\n"                 \
-                                                                                      "popal\n"                           \
-                                                                                      "jmp *" LINK_NAME(                  \
-                                                                                          "port_run_hook_targets") "+"    \
-                                                                                                                   "4"    \
-                                                                                                                   "*" #i \
-                                                                                                                   "\n"
+/* clang-format off */
+#if defined(__x86_64__) && !defined(_WIN32)
+#    define HOOK_STUB(i)                                          \
+        ".globl port_run_hook_stub_" #i "\n"                      \
+        "port_run_hook_stub_" #i ":\n"                            \
+        "pushq %rbp\n"                                            \
+        "movq %rsp, %rbp\n"                                       \
+        "pushq %r9\n"                                             \
+        "pushq %r8\n"                                             \
+        "pushq %rcx\n"                                            \
+        "pushq %rdx\n"                                            \
+        "pushq %rsi\n"                                            \
+        "pushq %rdi\n"                                            \
+        "movl $" #i ", %edi\n"                                    \
+        "movq %rsp, %rsi\n"                                       \
+        "andq $-16, %rsp\n"                                       \
+        "call port_run_hook_hit\n"                                \
+        "leaq -48(%rbp), %rsp\n"                                  \
+        "popq %rdi\n"                                             \
+        "popq %rsi\n"                                             \
+        "popq %rdx\n"                                             \
+        "popq %rcx\n"                                             \
+        "popq %r8\n"                                              \
+        "popq %r9\n"                                              \
+        "popq %rbp\n"                                             \
+        "jmp *port_run_hook_targets+8*" #i "(%rip)\n"
+#elif defined(__i386__)
+#    define HOOK_STUB(i)                                          \
+        ".globl " LINK_NAME("port_run_hook_stub_" #i) "\n"        \
+        LINK_NAME("port_run_hook_stub_" #i) ":\n"                 \
+        "pushal\n"                                                \
+        "movl %esp, %ebp\n"                                       \
+        "leal 36(%esp), %eax\n"                                   \
+        "andl $-16, %esp\n"                                       \
+        "subl $8, %esp\n"                                         \
+        "pushl %eax\n"                                            \
+        "pushl $" #i "\n"                                         \
+        "call " LINK_NAME("port_run_hook_hit") "\n"               \
+        "movl %ebp, %esp\n"                                       \
+        "popal\n"                                                 \
+        "jmp *" LINK_NAME("port_run_hook_targets") "+4*" #i "\n"
+#else
+#    error "the run's hooks are written for 32-bit x86 and for x86-64's System V ABI"
+#endif
+/* clang-format on */
 __asm__(".text\n" HOOK_STUB(0) HOOK_STUB(1) HOOK_STUB(2) HOOK_STUB(3) HOOK_STUB(4));
 void port_run_hook_stub_0(void);
 void port_run_hook_stub_1(void);
@@ -306,10 +328,10 @@ static void hook_clear(int i) {
     }
 }
 
-void port_run_hook_hit(int i) {
+void port_run_hook_hit(int i, uintptr_t* arguments) {
     hook_clear(i);
     hooks[i].set_next_frame = hooks[i].again;
-    hooks[i].on_hit((uint32_t*)(uintptr_t)(port_run_hook_stack + 4));
+    hooks[i].on_hit(arguments);
 }
 
 /* The code of the one function `name` names, a function row's name or
@@ -332,7 +354,7 @@ static uint8_t* function_named(const char* name, const char* option) {
     return (uint8_t*)(uintptr_t)port_loader_native(found);
 }
 
-static void hook(int i, uint8_t* at, int again, void (*on_hit)(uint32_t*)) {
+static void hook(int i, uint8_t* at, int again, void (*on_hit)(uintptr_t*)) {
     hook_clear(i);
     hooks[i].at = at;
     port_run_hook_targets[i] = at;
@@ -505,7 +527,7 @@ int port_run_set_battle_effect(const char* ability) {
     return 0;
 }
 
-static void step_hit(uint32_t* arguments) {
+static void step_hit(uintptr_t* arguments) {
     (void)arguments;
     step_reached = 1;
     step_end = frame_now() + steps[step].frames;
@@ -538,7 +560,7 @@ static void walk_start(const walk_target_t* plan, int length, const uint32_t* ta
 
 /* The turn menu of a player's unit opens (its id, the first argument): the
  * pad waits for it to settle, then walks the turn plan. */
-static void turn_menu_hit(uint32_t* arguments) {
+static void turn_menu_hit(uintptr_t* arguments) {
     walk_turn_menu = (int)arguments[0];
     walk_start(turn_plan, turn_plan_length, &battle_menu_tables);
     walk_entries = battle_menu_tables;
@@ -546,7 +568,7 @@ static void turn_menu_hit(uint32_t* arguments) {
 
 /* The deployment's render thread starts once its screen is up: the pad fills
  * the squad, once the route goes on. */
-static void deploy_hit(uint32_t* arguments) {
+static void deploy_hit(uintptr_t* arguments) {
     (void)arguments;
     deploy_active = 1;
     deploy_presses = 0;
@@ -554,7 +576,7 @@ static void deploy_hit(uint32_t* arguments) {
 }
 
 /* The world map's cursor runs this frame: it is free. */
-static void map_cursor_hit(uint32_t* arguments) {
+static void map_cursor_hit(uintptr_t* arguments) {
     (void)arguments;
     map_seen_frame = frame_now();
     if (map_state == 0) {
@@ -648,10 +670,10 @@ static void walk_step(unsigned int frame) {
 /* The first effect request (its ability, the second argument) plays
  * battle_effect's effect, as the smoke's Orbonne session plays Cure 4's to
  * run an effect file's code; the action keeps its own result. */
-static void effect_request_hit(uint32_t* arguments) {
+static void effect_request_hit(uintptr_t* arguments) {
     fprintf(stderr, "port: the effect request of ability 0x%03x plays ability 0x%03x's at frame %u\n",
         (unsigned int)arguments[1], (unsigned int)battle_effect, frame_now());
-    arguments[1] = (uint32_t)battle_effect;
+    arguments[1] = (uintptr_t)battle_effect;
 }
 
 /* The buttons the route holds this frame. */

@@ -115,7 +115,7 @@ extract: image ## Extract scus-94221.bin (automatic for build, patch-check and c
 	@$(TOOLS) extract
 
 .PHONY: build
-build: $(if $(PORT_BUILD),port-image port-submodules,image) ## Link each module whole from its objects and the bytes between them, taking each name another module places from that module's link, compare with the original (function hashes without the BIN), fail on an image past its RAM window and print each window's room; every module with the BIN also builds the disc in build/disc (MODULE=x); SHIFT=N links a test disc with every module N bytes up in build/shift and checks every word against the original (needs the BIN); EDITION=E builds that edition of target/editions.yaml in build/E; EDITION=port builds the native port in build/port with CMake, in the port's image, for each target or those PORT_TARGET names (linux32, win32)
+build: $(if $(PORT_BUILD),port-image port-submodules,image) ## Link each module whole from its objects and the bytes between them, taking each name another module places from that module's link, compare with the original (function hashes without the BIN), fail on an image past its RAM window and print each window's room; every module with the BIN also builds the disc in build/disc (MODULE=x); SHIFT=N links a test disc with every module N bytes up in build/shift and checks every word against the original (needs the BIN); EDITION=E builds that edition of target/editions.yaml in build/E; EDITION=port builds the native port in build/port with CMake, in the port's image, for each target or those PORT_TARGET names (linux32, linux64, win32)
 	@if [ -z "$(PORT_BUILD)" ] && [ -f scus-94221.bin ]; then $(MAKE) --no-print-directory extract; fi
 	@$(if $(PORT_BUILD),$(PORT_TOOLS),$(TOOLS)) build $(if $(strip $(MODULE)),--module="$(MODULE)") $(if $(strip $(SHIFT)),--shift="$(SHIFT)") $(EDITION_ARG) $(if $(strip $(PORT_TARGET)),--port-target="$(PORT_TARGET)")
 
@@ -275,12 +275,12 @@ trace: ## Record one of make smoke's sessions in PCSX-Redux for the native port'
 # SAVES is mounted read-only for scenario prepare, which checks the save a
 # scenario names; the emulator's sha256 is part of each cached situation's key.
 .PHONY: port-route
-port-route: port-image ## Run the native port's program over scus-94221.bin along make smoke's route, a new game to the save on a memory card image, then Continue through Gariland to the world map's formation screen, opened a second time with the switch full-screen-width off, after make build EDITION=port; compare its title and first battle pictures with make smoke EDITION=dc's pixel for pixel and print how far the others are (about 11 minutes; output, pictures and card in build/port/linux32/route)
-	@$(PORT_TOOLS) port-route
+port-route: port-image ## Run the native port's program over scus-94221.bin along make smoke's route, a new game to the save on a memory card image, then Continue through Gariland to the world map's formation screen, opened a second time with the switch full-screen-width off, after make build EDITION=port; compare its title and first battle pictures with make smoke EDITION=dc's pixel for pixel and print how far the others are (about 11 minutes; PORT_TARGET=linux64 runs the 64-bit program; output, pictures and card in build/port/TARGET/route, linux32's by default)
+	@$(PORT_TOOLS) port-route $(if $(strip $(PORT_TARGET)),--port-target="$(PORT_TARGET)")
 
 .PHONY: port-replay
-port-replay: port-image ## After make trace EDITION=dc [SESSION=s] and make build EDITION=port: the linux32 program over scus-94221.bin follows the emulator's trace on PSY-Z's replay clock, each call of the game checked against the trace's and each interrupt where the trace has it, then its RAM at each wait is compared with the emulator's through the two discs' links (outside CI; output in build/port/linux32/replay/SESSION); ORIGINAL=1, after make trace [SESSION=s], runs the program as the original game (--original) over the original disc's trace (output in build/port/linux32/replay/original/SESSION)
-	@$(PORT_TOOLS) port-replay --session="$(SESSION)" $(if $(strip $(ORIGINAL)),--original)
+port-replay: port-image ## After make trace EDITION=dc [SESSION=s] and make build EDITION=port: the linux32 program (PORT_TARGET=linux64: the 64-bit one) over scus-94221.bin follows the emulator's trace on PSY-Z's replay clock, each call of the game checked against the trace's and each interrupt where the trace has it, then its RAM at each wait is compared with the emulator's through the two discs' links (outside CI; output in build/port/TARGET/replay/SESSION); ORIGINAL=1, after make trace [SESSION=s], runs the program as the original game (--original) over the original disc's trace (output in build/port/TARGET/replay/original/SESSION)
+	@$(PORT_TOOLS) port-replay --session="$(SESSION)" $(if $(strip $(PORT_TARGET)),--port-target="$(PORT_TARGET)") $(if $(strip $(ORIGINAL)),--original)
 
 .PHONY: scenario
 scenario: DOCKER_VOLUMES = --volume "$(abspath $(SAVES)):/saves:ro"
