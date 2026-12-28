@@ -1258,6 +1258,7 @@ through headers.
 - `_patch_card2`: exchanges five resident/BIOS 32-bit instructions, so calling it again reverses the exchange rather than repeating an idempotent patch.
 - `SetDrawLoad`: initializes the upload header and rectangle but leaves pixel payload storage to its caller.
 - `suzuki_sound_get_largest_free_block`: reports the rounded gap including space needed for a new block header, rather than a directly usable payload size.
+- `suzuki_sound_alloc`: the heap starts 12 bytes past a multiple of 16 and each block starts at one, so the last block can end up to 4 bytes past the heap, over `_que`; the unsigned comparison then takes the negative gap after it for room for any size. Whether the game ever fills the heap that far is not measured.
 - `battle_gfx_load_spritesheet_into_vram_slot`: its fixed 0x30d4-byte copy from the variable compressed SPR tail at 0x9200 extends beyond the file-sized allocation in 153 of the 154 nonempty unit sprite-table entries and includes retained heap bytes.
 - `battle_gfx_update_and_animate_unit_wep_eff`: when neither EVTCHR slot is free, one path tests `j` before setting it.
 - `g_battle_effect_disc_entries` (`0x801b53e8`) stores whole-sector sizes, and entry 0 repeats entry 1: effect id 0 loads E001.BIN, so E000.BIN's code is never loaded through the table.
@@ -1717,7 +1718,7 @@ The PS1's pointers and `s32` are both 32 bits wide, so some code passes or
 computes addresses as integers. A build with 8-byte pointers must give these
 pointer types, or keep the addresses below 4 GiB and widen them without a sign
 (an `s32` that holds a RAM address is negative).
-Fixed under `PORT`: the game's code has 4-byte pointers in the 64-bit program
+Fixed under `PORT`: the game's code has 4-byte pointers in the 64-bit programs
 too (GCC's `-mx32`), and everything it touches lies below 4 GiB, so this code
 works there as it is.
 
@@ -1728,6 +1729,10 @@ works there as it is.
 - Matching spellings compute addresses through `(u32)` casts, e.g.
   `battle_ability_find_learn_on_hit_unit` (the learned-ability row) and
   `battle_ai_build_targeted_movement` (a level's row of the AI's tables).
+- `suzuki_sound_alloc` compares the difference of two pointers with an unsigned
+  word. It has 4 bytes on the PS1 and 8 under GCC for 64-bit Windows, with 4-byte
+  pointers too, where a negative one would not be the PS1's large number, so the
+  source cuts it to 32 bits.
 
 ## Names that share an address
 

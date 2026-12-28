@@ -271,6 +271,7 @@ func portStopSymbol(native string) string {
 type portObject struct {
 	prefix  string // what the object puts before a C name: "_" in 32-bit COFF
 	wide    bool   // an object of a 64-bit program
+	coff    bool   // a Windows object
 	defined []string
 	used    []string
 	called  map[string]bool
@@ -367,13 +368,17 @@ func readCOFFPortObject(r io.ReaderAt) (*portObject, error) {
 	const (
 		classExternal = 2    // IMAGE_SYM_CLASS_EXTERNAL
 		relocRel32    = 0x14 // IMAGE_REL_I386_REL32
+		relocWide32   = 0x4  // IMAGE_REL_AMD64_REL32
 		sectionCode   = 0x20 // IMAGE_SCN_CNT_CODE
 	)
 	file, err := pe.NewFile(r)
 	if err != nil {
 		return nil, err
 	}
-	object := &portObject{prefix: "_", called: map[string]bool{}}
+	object := &portObject{prefix: "_", coff: true, called: map[string]bool{}}
+	if file.Machine == pe.IMAGE_FILE_MACHINE_AMD64 {
+		object.prefix, object.wide = "", true
+	}
 	names := make([]string, len(file.COFFSymbols))
 	for index := 0; index < len(file.COFFSymbols); index++ {
 		symbol := &file.COFFSymbols[index]
@@ -396,8 +401,24 @@ func readCOFFPortObject(r io.ReaderAt) (*portObject, error) {
 		if section.Characteristics&sectionCode != 0 {
 			object.code = append(object.code, section.Name)
 		}
+		var code []byte
+		if object.wide && section.Characteristics&sectionCode != 0 {
+			if code, err = section.Data(); err != nil {
+				return nil, err
+			}
+		}
 		for _, reloc := range section.Relocs {
-			if reloc.Type != relocRel32 || int(reloc.SymbolTableIndex) >= len(names) {
+			if int(reloc.SymbolTableIndex) >= len(names) {
+				continue
+			}
+			if object.wide {
+				// x86-64's is an address relative to the instruction, the
+				// operand of a call or a jump after E8 or E9 alone.
+				at := int(reloc.VirtualAddress)
+				if reloc.Type != relocWide32 || at < 1 || at > len(code) || code[at-1]&0xfe != 0xe8 {
+					continue
+				}
+			} else if reloc.Type != relocRel32 {
 				continue
 			}
 			if cname, isC := strings.CutPrefix(names[reloc.SymbolTableIndex], object.prefix); isC {
@@ -441,6 +462,7 @@ type portLink struct {
 	functions []string        // the copies' functions and the changed rows' jumps, by their names in the port
 	changes   []portChange    // the rows an option changes, in portLoaderRows' order
 	game      map[string]bool // every name the copies define
+	bridges   []string        // the functions outside the game's code it reaches by a bridge, on 64-bit Windows
 }
 
 // portChange is a function row an option changes: its index in
@@ -630,9 +652,10 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 	if err != nil {
 		return nil, err
 	}
-	prefix, wide := "", false
+	prefix, wide, coff := "", false, false
 	if len(rows) > 0 {
-		prefix, wide = read[rows[0].object].prefix, read[rows[0].object].wide
+		first := read[rows[0].object]
+		prefix, wide, coff = first.prefix, first.wide, first.coff
 	}
 	psyz, err := readArchiveSymbols(filepath.Join(dir, portPSYZLibrary), prefix)
 	if err != nil {
@@ -646,6 +669,20 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 	link := &portLink{labels: map[string]uint32{}, traps: map[string]string{}, stops: map[string]string{},
 		waiting: map[string][]string{}, psyq: map[string][]string{}, game: map[string]bool{}}
 	link.prefix = prefix
+	// A 64-bit Windows program's bridges (src/port/bridge.h): what the game's
+	// code calls a function outside it, and those of the twin test's copies.
+	bridges, twinBridges := map[string]bool{}, map[string]bool{}
+	bridge := func(name string, twin int) string {
+		if !wide || !coff || portUnbridged(name) {
+			return name
+		}
+		bridges[name] = true
+		if twin >= 0 {
+			twinBridges[name] = true
+		}
+		return portBridgePrefix + name
+	}
+	outside := make([][]string, len(rows)) // the names no row binds, the compiler's and the port's own
 	var problems []string
 	bound := make([]map[string]portBinding, len(rows))
 	var data []portBinding
@@ -660,12 +697,14 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 			// constructors.
 			if strings.HasPrefix(name, "__") {
 				runtime[name] = true
+				outside[index] = append(outside[index], name)
 				continue
 			}
 			binding, ok := binder.bind(row.module, row.f, name)
 			if !ok {
 				if compilerEmitted(name) || portPlatformName(name, psyz) {
 					runtime[name] = true
+					outside[index] = append(outside[index], name)
 				} else {
 					problems = append(problems, fmt.Sprintf("%s %s uses %s, which no row binds", row.module.ID, row.f.Name, name))
 				}
@@ -707,7 +746,7 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 	copies := make([]portObjectCopy, len(rows))
 	waiting := map[string]map[string]bool{}
 	psyqWays := map[string]map[string]bool{}
-	sections := portGameSections(prefix != "")
+	sections := portGameSections(coff)
 	for index, row := range rows {
 		object := read[row.object]
 		native := binder.nativeName(row.module.ID, row.f.Name)
@@ -756,10 +795,10 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 								row.module.ID, binding.name, bound, portPSYZLibrary, bound))
 						}
 						addWaiting(psyqWays, way, binding.name+": "+bound)
-						target = bound
+						target = bridge(bound, twin)
 					default:
 						addWaiting(psyqWays, way, binding.name)
-						target = bound
+						target = bridge(bound, twin)
 					}
 				case callee.Asm != "" && callee.Twin == "":
 					kind = portWaitsTwin
@@ -787,6 +826,11 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 				renames[name] = target
 			}
 		}
+		for _, name := range outside[index] {
+			if target := bridge(name, twin); target != name {
+				renames[name] = target
+			}
+		}
 		if twin >= 0 {
 			slices.SortFunc(link.twins[twin].calls, func(a, b portCall) int { return cmp.Compare(a.addr, b.addr) })
 		}
@@ -806,7 +850,7 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 	for stop := range link.stops {
 		define(stop, "link/traps.c")
 	}
-	natives, changes, gameMain, err := portRowNatives(config, binder, rows, psyz)
+	natives, changes, gameMain, err := portRowNatives(config, binder, rows, psyz, func(name string) string { return bridge(name, -1) })
 	if err != nil {
 		problems = append(problems, err.Error())
 	}
@@ -871,15 +915,19 @@ func (p project) bindPort(config *projectConfig, dir string, pending map[string]
 			}
 		}
 	}
+	traps := bridge("port_trap", -1)
+	link.bridges = slices.Sorted(maps.Keys(bridges))
 	stops := maps.Clone(link.traps)
 	maps.Copy(stops, link.stops)
 	for name, data := range map[string][]byte{
-		"globals.ld":  portGlobalsScript(prefix, link.labels),
-		"traps.c":     portTrapsSource(prefix, stops),
-		"native.c":    portNativeSource(prefix, wide, sections, natives, changes, gameMain),
-		"objects.rsp": objectList.Bytes(),
-		"twins.rsp":   twinList.Bytes(),
-		"report.txt":  portLinkReport(filepath.Base(dir), link),
+		"globals.ld":     portGlobalsScript(prefix, link.labels),
+		"traps.c":        portTrapsSource(prefix, traps, stops),
+		"native.c":       portNativeSource(prefix, wide, coff, sections, natives, changes, gameMain),
+		"bridges.c":      portBridgesSource(bridges),
+		"twin_bridges.c": portBridgesSource(twinBridges),
+		"objects.rsp":    objectList.Bytes(),
+		"twins.rsp":      twinList.Bytes(),
+		"report.txt":     portLinkReport(filepath.Base(dir), link),
 	} {
 		if err := writeFileIfChanged(filepath.Join(dir, "link", name), data); err != nil {
 			return nil, err
@@ -914,7 +962,7 @@ func portSectionLines(code []string, section string) []byte {
 // of portLoaderRows: its copy, the jump to its two versions' copies, or what a
 // Psy-Q row binds to, or "" when the port has no body for it; the rows with
 // two versions; and the index of MAIN's main, which the port's main calls.
-func portRowNatives(config *projectConfig, binder *portBinder, rows []portRow, psyz map[string]bool) ([]string, []portChange, int, error) {
+func portRowNatives(config *projectConfig, binder *portBinder, rows []portRow, psyz map[string]bool, bridge func(string) string) ([]string, []portChange, int, error) {
 	copied, changed := map[*functionSpec]bool{}, map[*functionSpec]bool{}
 	for _, row := range rows {
 		copied[row.f] = true
@@ -944,7 +992,9 @@ func portRowNatives(config *projectConfig, binder *portBinder, rows []portRow, p
 					changes = append(changes, portChange{len(natives), native, inSwitch})
 				}
 			case strings.HasPrefix(m.sourceOf(f), psyqLibraryDir):
-				native, _ = psyqBinding(f.Name, psyz)
+				if native, _ = psyqBinding(f.Name, psyz); native != "" {
+					native = bridge(native)
+				}
 			}
 			natives = append(natives, native)
 		}
@@ -964,7 +1014,7 @@ func portRowNatives(config *projectConfig, binder *portBinder, rows []portRow, p
 // (port_game_code_start and port_game_code_end). The jumps lie between the
 // marks, with the copies; in a 64-bit program (wide) each reads a pointer of 8
 // bytes, relative to the instruction.
-func portNativeSource(prefix string, wide bool, sections [3]string, natives []string, changes []portChange, gameMain int) []byte {
+func portNativeSource(prefix string, wide, coff bool, sections [3]string, natives []string, changes []portChange, gameMain int) []byte {
 	var out bytes.Buffer
 	out.WriteString("/* Written by make build EDITION=port from target/: the port's function of\n" +
 		" * each function row of target/, in its order (port_loader_native, 0 for a row\n" +
@@ -974,11 +1024,11 @@ func portNativeSource(prefix string, wide bool, sections [3]string, natives []st
 	declared := map[string]int{}
 	for _, native := range natives {
 		if _, ok := declared[native]; native != "" && !ok {
-			fmt.Fprintf(&out, "void row_%d(void) __asm__(%s);\n", len(declared), cStringLiteral(prefix+native))
+			fmt.Fprintf(&out, "void PORT_GAME_CALL row_%d(void) __asm__(%s);\n", len(declared), cStringLiteral(prefix+native))
 			declared[native] = len(declared)
 		}
 	}
-	fmt.Fprintf(&out, "\nstatic void (*const natives[%d])(void) = {\n", len(natives))
+	fmt.Fprintf(&out, "\nstatic const port_game_function_t natives[%d] = {\n", len(natives))
 	for _, native := range natives {
 		if native == "" {
 			out.WriteString("    0,\n")
@@ -988,7 +1038,7 @@ func portNativeSource(prefix string, wide bool, sections [3]string, natives []st
 	}
 	fmt.Fprintf(&out, "};\n\nuint32_t port_loader_native(int row) {\n"+
 		"    return row >= 0 && row < %d ? (uint32_t)(uintptr_t)natives[row] : 0;\n}\n\n", len(natives))
-	fmt.Fprintf(&out, "void (*const port_game_main)(void) = row_%d;\n\n", declared[natives[gameMain]])
+	fmt.Fprintf(&out, "const port_game_function_t port_game_main = row_%d;\n\n", declared[natives[gameMain]])
 	targets, versions := "0", "{ -1, 0, 0, 0 }" // C has no array of none
 	if len(changes) > 0 {
 		targets, versions = "", ""
@@ -1005,7 +1055,7 @@ func portNativeSource(prefix string, wide bool, sections [3]string, natives []st
 		"void (*port_changed_targets[])(void) = {%s\n};\n\n", targets)
 	// COFF's assembler has no .pushsection: there the marks go back to .text.
 	open, flags, back := ".pushsection ", `"ax",@progbits`, ".popsection"
-	if prefix != "" {
+	if coff {
 		open, flags, back = ".section ", `"x"`, ".text"
 	}
 	assembly := func(comment string, lines []string) {
@@ -1030,7 +1080,7 @@ func portNativeSource(prefix string, wide bool, sections [3]string, natives []st
 		lines = []string{open + sections[1] + "," + flags}
 		for index, change := range changes {
 			lines = append(lines, ".p2align 4", ".globl "+prefix+change.native)
-			if prefix == "" { // ELF: a function, as its versions are (portFunctionNames)
+			if !coff { // ELF: a function, as its versions are (portFunctionNames)
 				lines = append(lines, ".type "+change.native+",@function")
 			}
 			lines = append(lines, prefix+change.native+":", jump(index))
@@ -1204,7 +1254,7 @@ func portGlobalsScript(prefix string, labels map[string]uint32) []byte {
 
 // portTrapsSource is the C of the traps and the stops: each stops the game
 // with the call that reached it (port_trap, src/port/main.c).
-func portTrapsSource(prefix string, traps map[string]string) []byte {
+func portTrapsSource(prefix, trap string, traps map[string]string) []byte {
 	symbols := make([]string, 0, len(traps))
 	for symbol := range traps {
 		symbols = append(symbols, symbol)
@@ -1214,7 +1264,11 @@ func portTrapsSource(prefix string, traps map[string]string) []byte {
 	out.WriteString("/* Written by make build EDITION=port from target/: a trap for each function\n" +
 		" * a module names in a module never in RAM with it, and a stop for each\n" +
 		" * function the port has no body for yet, which stop the game. */\n" +
-		"void port_trap(const char *call) __attribute__((noreturn));\n")
+		"void port_trap(const char *call)")
+	if trap != "" {
+		fmt.Fprintf(&out, " __asm__(%s)", cStringLiteral(prefix+trap))
+	}
+	out.WriteString(" __attribute__((noreturn));\n")
 	for index, symbol := range symbols {
 		fmt.Fprintf(&out, "\nvoid trap_%d(void) __asm__(%s);\nvoid trap_%d(void) {\n    port_trap(%s);\n}\n",
 			index, cStringLiteral(prefix+symbol), index, cStringLiteral(traps[symbol]))
@@ -1257,6 +1311,43 @@ func portLinkReport(target string, link *portLink) []byte {
 	fmt.Fprintf(&out, "\ntraps:\n")
 	for _, symbol := range symbols {
 		fmt.Fprintf(&out, "  %s: %s\n", symbol, link.traps[symbol])
+	}
+	return out.Bytes()
+}
+
+// portBridgePrefix is what the game's code calls a function outside it by in
+// a 64-bit Windows program (PORT_BRIDGE_PREFIX, src/port/bridge.h).
+const portBridgePrefix = "bridge."
+
+// portBridgeKinds are the functions outside the game's code whose bridge is
+// not PORT_BRIDGE: those that take a function of the game to call back, by its
+// argument, and those that take as many arguments as they are given.
+var portBridgeKinds = map[string]string{
+	"CdDataCallback": "CALLBACK_1", "CdReadCallback": "CALLBACK_1", "CdReadyCallback": "CALLBACK_1", "CdSyncCallback": "CALLBACK_1",
+	"DecDCTinCallback": "CALLBACK_1", "DecDCToutCallback": "CALLBACK_1", "DrawSyncCallback": "CALLBACK_1",
+	"SpuSetTransferCallback": "CALLBACK_1", "VSyncCallback": "CALLBACK_1",
+	"_SpuDataCallback": "CALLBACK_1", "_addque": "CALLBACK_1", "_addque2": "CALLBACK_1",
+	"DMACallback": "CALLBACK_2", "InterruptCallback": "CALLBACK_2", "VSyncCallbacks": "CALLBACK_2",
+	"OpenEvent": "CALLBACK_4",
+	"printf":    "VARIADIC", "psyz_open": "VARIADIC", "sprintf": "VARIADIC",
+}
+
+// portUnbridged reports whether the game's code reaches name with registers of
+// its own: the R3000's divisions (src/port/divide.c) and the compiler's stack
+// probe.
+func portUnbridged(name string) bool {
+	return name == "port_divide_signed" || name == "port_divide_unsigned" || name == "___chkstk_ms"
+}
+
+func portBridgesSource(names map[string]bool) []byte {
+	var out bytes.Buffer
+	out.WriteString("/* Written by make build EDITION=port: a bridge to each function outside the\n * game's code that it names, in a 64-bit Windows program (bridge.h). */\n#include \"bridge.h\"\n\n")
+	for index, name := range slices.Sorted(maps.Keys(names)) {
+		macro := "PORT_BRIDGE"
+		if kind := portBridgeKinds[name]; kind != "" {
+			macro += "_" + kind
+		}
+		fmt.Fprintf(&out, "%s(%d, %s)\n", macro, index, cStringLiteral(name))
 	}
 	return out.Bytes()
 }

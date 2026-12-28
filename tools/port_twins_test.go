@@ -17,10 +17,10 @@ func TestPortTwinCode(t *testing.T) {
  * src/port/test/twin_test.c compares, what each calls and its constant
  * data. */
 
-uint32_t outside_0() __asm__("_AddPrim");
-uint32_t outside_1() __asm__("_memset");
+PORT_GAME_CALL uint32_t outside_0() __asm__("_AddPrim");
+PORT_GAME_CALL uint32_t outside_1() __asm__("_memset");
 
-uint32_t twin_0(uint32_t, uint32_t, uint32_t, uint32_t) __asm__("_battle_first");
+PORT_GAME_CALL uint32_t twin_0(uint32_t, uint32_t, uint32_t, uint32_t) __asm__("_battle_first");
 static const uint32_t words_0[] = {
     0x03e00008, 0x00000000,
 };
@@ -34,7 +34,7 @@ static const callee_t calls_0[] = {
     {0x80023c00, -1, (native_t)outside_1, "memset"},
 };
 
-uint32_t twin_1(uint32_t, uint32_t, uint32_t, uint32_t) __asm__("_battle.sound_queue");
+PORT_GAME_CALL uint32_t twin_1(uint32_t, uint32_t, uint32_t, uint32_t) __asm__("_battle.sound_queue");
 static const uint32_t words_1[] = {
     0x04030201,
 };

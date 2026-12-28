@@ -20,6 +20,8 @@ int port_memory_init(void);
 /* Adds the code in [start, end) to the game's, whose faults the handler
  * takes. */
 void port_memory_add_game_code(const void* start, const void* end);
+/* Whether the game's code holds address. */
+int port_memory_is_game_code(uintptr_t address);
 /* Copies up to max of the places reported so far and returns their count. */
 int port_memory_reported(uint32_t* places, int max);
 /* Writes size bytes over the program's code at `at` (a run's stop, run.c);

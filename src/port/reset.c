@@ -4,12 +4,20 @@
  * thread drops its frames below port_run_game the same way, with longjmp, on
  * its own stack when another thread resets. */
 #include <setjmp.h>
+#include <stddef.h>
 
 #include "fft/port.h"
 #include "program.h"
 #include "threads.h"
 
 static jmp_buf game_start;
+
+/* On 64-bit Windows longjmp leaves each frame by the tables of the code it
+ * runs through, which the game's code lacks, unless setjmp saves no frame. */
+#ifdef _WIN64
+#    undef setjmp
+#    define setjmp(state) _setjmp((state), NULL)
+#endif
 
 void port_run_game(void) {
     if (setjmp(game_start) == 0) {

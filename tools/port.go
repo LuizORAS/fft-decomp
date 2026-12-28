@@ -116,9 +116,9 @@ func skipPortPlatform(root, path string, entry fs.DirEntry) error {
 	return nil
 }
 
-// portTargets are the machines the port builds for: Linux on 32-bit x86 and
-// on x86-64, and Windows on 32-bit x86.
-var portTargets = []string{"linux32", "linux64", "win32"}
+// portTargets are the machines the port builds for: Linux and Windows, each on
+// 32-bit x86 and on x86-64.
+var portTargets = []string{"linux32", "linux64", "win32", "win64"}
 
 // portTargetWide reports whether target's programs are 64-bit: PSY-Z and the
 // platform layer have 8-byte pointers there, and the game's code 4-byte ones.
@@ -429,10 +429,12 @@ func (p project) buildPort(config *projectConfig, edition *buildEdition, targets
 		// The program's files that bindPort writes after the build are the
 		// project's from its configure step on.
 		for name, placeholder := range map[string][]byte{
-			"traps.c":     portTrapsSource("", nil),
-			"native.c":    []byte("/* Written by make build EDITION=port once the game is compiled. */\n"),
-			"objects.rsp": nil,
-			"twins.rsp":   nil,
+			"traps.c":        portTrapsSource("", "", nil),
+			"native.c":       []byte("/* Written by make build EDITION=port once the game is compiled. */\n"),
+			"bridges.c":      []byte("/* Written by make build EDITION=port once the game is compiled. */\n"),
+			"twin_bridges.c": []byte("/* Written by make build EDITION=port once the game is compiled. */\n"),
+			"objects.rsp":    nil,
+			"twins.rsp":      nil,
 		} {
 			path := filepath.Join(dir, "link", name)
 			if _, err := os.Stat(path); err != nil {
@@ -457,6 +459,11 @@ func (p project) buildPort(config *projectConfig, edition *buildEdition, targets
 		}
 		if err := p.checkPortABI(dir, target, jobs); err != nil {
 			return err
+		}
+		if target == "win64" {
+			if err := p.checkPortPointerDifferences(dir, target); err != nil {
+				return err
+			}
 		}
 		if err := p.checkPortPending(dir, target, pending, jobs); err != nil {
 			return err

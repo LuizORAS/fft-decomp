@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -476,16 +477,102 @@ func portWideValue(t dwarf.Type, pointed bool) bool {
 	return false
 }
 
-// portWideFunctions reads the definitions of the functions of names in a
-// program's debug information and returns those that take or return a value
-// of 8 bytes, or a pointer to one, with what does, and the names it has no
-// definition of.
-func portWideFunctions(program string, names map[string]bool) (wide, missing []string, err error) {
+// portWideFunctionsRead are the functions of the game whose C computes in 8
+// signed bytes for 64-bit Windows, each read and found to give the PS1's
+// result.
+var portWideFunctionsRead = map[string]string{
+	"battle_util_cross_product_q12": "64-bit products, as on the PS1",
+	"battle_util_mul_div_s64":       "a 64-bit product, as on the PS1",
+	"world_util_cross_product_q12":  "64-bit products, as on the PS1",
+	"world_util_mul_div_s64":        "a 64-bit product, as on the PS1",
+	"StFreeRing":                    "two addresses in the stream's ring, their difference divided",
+	"main_heap_free":                "two addresses in the RAM, their difference cut to 32 bits before the shift",
+	"main_heap_reserve_at":          "two addresses in the RAM, their difference divided",
+	"suzuki_sound_alloc":            "two addresses in the RAM, their difference cut to 32 bits before the comparison",
+}
+
+// portWideComputed returns the functions of a compiler's first tree
+// (-fdump-tree-original) that compute in 8 signed bytes, with the line.
+func portWideComputed(tree []byte) map[string]string {
+	computed := map[string]string{}
+	function := ""
+	for line := range strings.Lines(string(tree)) {
+		if rest, ok := strings.CutPrefix(line, ";; Function "); ok {
+			function, _, _ = strings.Cut(strings.TrimSpace(rest), " ")
+		} else if strings.Contains(line, "(long long int)") && computed[function] == "" {
+			computed[function] = strings.TrimSpace(line)
+		}
+	}
+	return computed
+}
+
+// checkPortPointerDifferences checks that no function of the game but
+// portWideFunctionsRead subtracts pointers, or computes otherwise, in 8 signed
+// bytes. GCC gives such a difference 8 bytes for 64-bit Windows, with 4-byte
+// pointers too, and 4 on the PS1 and the other targets: compared with an
+// unsigned word or shifted, a negative one gives another result there. A cast
+// to 32 bits in the source gives the PS1's.
+func (p project) checkPortPointerDifferences(dir, target string) error {
+	sources, err := p.portObjectSources(dir)
+	if err != nil {
+		return err
+	}
+	trees, found, unread := 0, map[string]bool{}, []string{}
+	for object, source := range sources {
+		if !strings.HasPrefix(source, "src/") || strings.HasPrefix(source, "src/port/") {
+			continue
+		}
+		paths, err := filepath.Glob(filepath.Join(dir, strings.TrimSuffix(object, ".obj")+".c.*t.original"))
+		if err != nil {
+			return err
+		}
+		if len(paths) != 1 {
+			return fmt.Errorf("port %s: %d trees of %s beside its object, not one", target, len(paths), source)
+		}
+		tree, err := os.ReadFile(paths[0])
+		if err != nil {
+			return err
+		}
+		trees++
+		for function, line := range portWideComputed(tree) {
+			found[function] = true
+			if portWideFunctionsRead[function] == "" {
+				unread = append(unread, fmt.Sprintf("%s: %s: %s", source, function, line))
+			}
+		}
+	}
+	if len(unread) > 0 {
+		sort.Strings(unread)
+		return fmt.Errorf("port %s: functions that compute in 8 bytes what the PS1 computes in 4 (a difference of pointers: cast it to 32 bits, or list the function in portWideFunctionsRead with why):\n  %s",
+			target, strings.Join(slices.Compact(unread), "\n  "))
+	}
+	for function := range portWideFunctionsRead {
+		if !found[function] {
+			return fmt.Errorf("port %s: portWideFunctionsRead lists %s, which computes nothing in 8 bytes", target, function)
+		}
+	}
+	fmt.Printf("port %s: in %d trees of the game's code, %d functions alone compute in 8 signed bytes, each read (portWideFunctionsRead)\n", target, trees, len(found))
+	return nil
+}
+
+// portSignature is what a function takes and returns: its debug information's
+// types, each parameter's name, and whether it takes more, as printf does.
+type portSignature struct {
+	result     dwarf.Type
+	parameters []dwarf.Type
+	names      []string
+	variadic   bool
+}
+
+// portSignatures reads the definitions of the functions of names in a
+// program's debug information, and returns the names it has no definition of
+// too.
+func portSignatures(program string, names map[string]bool) (map[string]portSignature, []string, error) {
 	data, err := portDebugInformation(program)
 	if err != nil {
 		return nil, nil, err
 	}
-	found := map[string]bool{}
+	found := map[string]portSignature{}
 	reader := data.Reader()
 	valueType := func(entry *dwarf.Entry) (dwarf.Type, error) {
 		offset, ok := entry.Val(dwarf.AttrType).(dwarf.Offset)
@@ -508,19 +595,16 @@ func portWideFunctions(program string, names map[string]bool) (wide, missing []s
 		name, _ := entry.Val(dwarf.AttrName).(string)
 		external, _ := entry.Val(dwarf.AttrExternal).(bool)
 		declaration, _ := entry.Val(dwarf.AttrDeclaration).(bool)
-		if entry.Tag != dwarf.TagSubprogram || !names[name] || !external || declaration || found[name] {
+		_, again := found[name]
+		if entry.Tag != dwarf.TagSubprogram || !names[name] || !external || declaration || again {
 			if entry.Children {
 				reader.SkipChildren()
 			}
 			continue
 		}
-		found[name] = true
-		result, err := valueType(entry)
-		if err != nil {
+		var signature portSignature
+		if signature.result, err = valueType(entry); err != nil {
 			return nil, nil, fmt.Errorf("%s: %s: %w", program, name, err)
-		}
-		if portWideValue(result, false) {
-			wide = append(wide, fmt.Sprintf("%s returns %s", name, result))
 		}
 		for entry.Children {
 			child, err := reader.Next()
@@ -533,6 +617,7 @@ func portWideFunctions(program string, names map[string]bool) (wide, missing []s
 			if child.Children {
 				reader.SkipChildren()
 			}
+			signature.variadic = signature.variadic || child.Tag == dwarf.TagUnspecifiedParameters
 			if child.Tag != dwarf.TagFormalParameter {
 				continue
 			}
@@ -540,20 +625,92 @@ func portWideFunctions(program string, names map[string]bool) (wide, missing []s
 			if err != nil {
 				return nil, nil, fmt.Errorf("%s: %s: %w", program, name, err)
 			}
-			if portWideValue(parameter, false) {
-				called, _ := child.Val(dwarf.AttrName).(string)
-				wide = append(wide, fmt.Sprintf("%s takes %s %s", name, parameter, called))
-			}
+			called, _ := child.Val(dwarf.AttrName).(string)
+			signature.parameters = append(signature.parameters, parameter)
+			signature.names = append(signature.names, called)
 		}
+		found[name] = signature
 	}
+	var missing []string
 	for name := range names {
-		if !found[name] {
+		if _, ok := found[name]; !ok {
 			missing = append(missing, name)
 		}
 	}
-	sort.Strings(wide)
 	sort.Strings(missing)
-	return wide, missing, nil
+	return found, missing, nil
+}
+
+// portWideFunctions returns the functions that take or return a value of 8
+// bytes, or a pointer to one, with what does.
+func portWideFunctions(signatures map[string]portSignature) []string {
+	var wide []string
+	for name, signature := range signatures {
+		if portWideValue(signature.result, false) {
+			wide = append(wide, fmt.Sprintf("%s returns %s", name, signature.result))
+		}
+		for index, parameter := range signature.parameters {
+			if portWideValue(parameter, false) {
+				wide = append(wide, fmt.Sprintf("%s takes %s %s", name, parameter, signature.names[index]))
+			}
+		}
+	}
+	sort.Strings(wide)
+	return wide
+}
+
+// portPlainType is t without its typedefs and qualifiers.
+func portPlainType(t dwarf.Type) dwarf.Type {
+	for {
+		switch named := t.(type) {
+		case *dwarf.TypedefType:
+			t = named.Type
+		case *dwarf.QualType:
+			t = named.Type
+		default:
+			return t
+		}
+	}
+}
+
+// portBridgeArguments is how many arguments PORT_BRIDGE passes on.
+const portBridgeArguments = 7
+
+// portBridgeDifferences returns the functions whose bridge in a 64-bit
+// Windows program (src/port/bridge.h) does not pass what they take: more
+// arguments than it has, a function to call back that it does not wrap, as
+// many arguments as it is given, a value that is no word.
+func portBridgeDifferences(signatures map[string]portSignature) []string {
+	var differ []string
+	for name, signature := range signatures {
+		kind := ""
+		for index, parameter := range signature.parameters {
+			switch plain := portPlainType(parameter).(type) {
+			case *dwarf.PtrType:
+				// The platform layer takes a function of the game's as such.
+				if _, ok := portPlainType(plain.Type).(*dwarf.FuncType); ok && !strings.HasPrefix(name, "port_") {
+					kind += fmt.Sprintf("CALLBACK_%d", index+1)
+				}
+			case *dwarf.StructType, *dwarf.FloatType:
+				differ = append(differ, fmt.Sprintf("%s takes %s %s by value", name, parameter, signature.names[index]))
+			}
+		}
+		switch portPlainType(signature.result).(type) {
+		case *dwarf.StructType, *dwarf.FloatType:
+			differ = append(differ, fmt.Sprintf("%s returns %s by value", name, signature.result))
+		}
+		if signature.variadic {
+			kind += "VARIADIC"
+		}
+		if kind != portBridgeKinds[name] {
+			differ = append(differ, fmt.Sprintf("%s needs a bridge of kind %q and has %q", name, kind, portBridgeKinds[name]))
+		}
+		if len(signature.parameters) > portBridgeArguments {
+			differ = append(differ, fmt.Sprintf("%s takes %d arguments", name, len(signature.parameters)))
+		}
+	}
+	sort.Strings(differ)
+	return differ
 }
 
 // checkPortPsyzFunctions checks that the functions of PSY-Z the game's code
@@ -574,17 +731,38 @@ func (p project) checkPortPsyzFunctions(dir, target string, link *portLink) erro
 		_, name, _ := strings.Cut(renamed, ": ")
 		names[name] = true
 	}
-	wide, missing, err := portWideFunctions(program, names)
+	signatures, missing, err := portSignatures(program, names)
 	if err != nil {
 		return fmt.Errorf("port %s: %w", target, err)
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("port %s: no definition in the debug information of %d functions PSY-Z gives the game: %s", target, len(missing), strings.Join(missing, ", "))
 	}
-	if len(wide) > 0 {
+	if wide := portWideFunctions(signatures); len(wide) > 0 {
 		return fmt.Errorf("port %s: functions PSY-Z gives the game hold values of 8 bytes where the game's code has 4:\n  %s", target, strings.Join(wide, "\n  "))
 	}
 	fmt.Printf("port %s: the %d functions PSY-Z gives the game take and return values of 4 bytes, or pointers to such\n", target, len(names))
+	if len(link.bridges) == 0 {
+		return nil
+	}
+	// The C library's have no debug information, and are few and known.
+	bridged := map[string]bool{}
+	for _, name := range link.bridges {
+		if !slices.Contains(portSystemC, name) && !compilerEmitted(name) {
+			bridged[name] = true
+		}
+	}
+	if signatures, missing, err = portSignatures(program, bridged); err != nil {
+		return fmt.Errorf("port %s: %w", target, err)
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("port %s: no definition in the debug information of %d functions the game's code reaches by a bridge: %s", target, len(missing), strings.Join(missing, ", "))
+	}
+	if differ := portBridgeDifferences(signatures); len(differ) > 0 {
+		return fmt.Errorf("port %s: bridges that do not pass what their functions take (portBridgeKinds):\n  %s", target, strings.Join(differ, "\n  "))
+	}
+	fmt.Printf("port %s: the bridges to %d functions outside the game's code pass what each takes, besides %d of the C library\n",
+		target, len(bridged), len(link.bridges)-len(bridged))
 	return nil
 }
 

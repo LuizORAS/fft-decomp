@@ -16,7 +16,7 @@
  * Below 64 KiB neither system lets a program map memory (Linux with its usual
  * vm.mmap_min_addr), so there every access faults. The
  * mirrors past the RAM are reserved, and on Linux the low 8 MiB from 64 KiB
- * on as well; Windows keeps its own memory there (the program itself at
+ * on as well; Windows keeps its own memory there (a 32-bit program itself at
  * 0x00400000), so there a mirror past 64 KiB may read the host's memory.
  *
  * The 8 MiB after the mirrors hold the stacks of the game's code, which
@@ -124,7 +124,7 @@ static void stop(const char* text, uintptr_t where, uintptr_t addr) {
     _exit(3);
 }
 
-static int in_game_code(uintptr_t ip) {
+int port_memory_is_game_code(uintptr_t ip) {
     int i;
     for (i = 0; i < game_code_count; i++) {
         if (ip >= game_code[i].start && ip < game_code[i].end) {
@@ -223,7 +223,15 @@ static uint8_t* trampoline(void) {
     }
     page = TlsGetValue(slot);
     if (!page) {
+#    ifdef __x86_64__
+        /* The first free place past the program. */
+        uintptr_t at = 0x30000000u;
+        for (; !page && at < RAM_ADDR; at += 0x10000) {
+            page = VirtualAlloc((void*)at, PAGE_BYTES, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+        }
+#    else
         page = VirtualAlloc(NULL, PAGE_BYTES, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+#    endif
         TlsSetValue(slot, page);
     }
     return page;
@@ -428,7 +436,7 @@ static int redo(fault_cpu_t* cpu) {
 static int handle(fault_cpu_t* cpu, uintptr_t addr) {
     uintptr_t ip = cpu->ip;
     int i;
-    if (!in_game_code(ip) || !redo(cpu)) {
+    if (!port_memory_is_game_code(ip) || !redo(cpu)) {
         return 0;
     }
     for (i = 0; i < reported_count; i++) {
@@ -446,14 +454,26 @@ static int handle(fault_cpu_t* cpu, uintptr_t addr) {
 #ifdef _WIN32
 /* Where a stack of the game's code was passed, and the stack this handler
  * reports it on: the system leaves it less than a page of the one passed. */
-static uint32_t passed_where, passed_addr;
-static char handler_stack[0x10000];
+static uintptr_t passed_where, passed_addr;
+static char handler_stack[0x10000] __attribute__((aligned(16)));
+
+#    ifdef _WIN64
+#        define CONTEXT_IP Rip
+#        define CONTEXT_SP Rsp
+/* The thread environment block's field for the lowest address of the stack's
+ * reservation. */
+#        define STACK_RESERVATION 0x1478
+#    else
+#        define CONTEXT_IP        Eip
+#        define CONTEXT_SP        Esp
+#        define STACK_RESERVATION 0xE0C
+#    endif
 
 static void __attribute__((noreturn, noinline)) report_stack_passed(void) {
     NT_TIB* tib = (NT_TIB*)NtCurrentTeb();
     tib->StackBase = handler_stack + sizeof handler_stack;
     tib->StackLimit = handler_stack;
-    *(void**)((char*)tib + 0xE0C) = handler_stack; /* the lowest address of the stack's reservation */
+    *(void**)((char*)tib + STACK_RESERVATION) = handler_stack;
     stop(STACK_PASSED, passed_where, passed_addr);
 }
 
@@ -465,32 +485,49 @@ static LONG CALLBACK fault(EXCEPTION_POINTERS* info) {
     CONTEXT* c = info->ContextRecord;
     EXCEPTION_RECORD* e = info->ExceptionRecord;
     fault_cpu_t cpu;
-    uint32_t addr;
+    uintptr_t addr = e->NumberParameters >= 2 ? e->ExceptionInformation[1] : 0;
     /* The system raises a stack overflow at a stack's guard page
      * (threads.c), and leaves this handler what remains of that page. */
-    if ((e->ExceptionCode == EXCEPTION_STACK_OVERFLOW && in_stacks(c->Esp))
+    if ((e->ExceptionCode == EXCEPTION_STACK_OVERFLOW && in_stacks(c->CONTEXT_SP))
         || ((e->ExceptionCode == EXCEPTION_ACCESS_VIOLATION || e->ExceptionCode == EXCEPTION_GUARD_PAGE)
-            && e->NumberParameters >= 2 && in_stacks((uint32_t)e->ExceptionInformation[1]))) {
-        passed_where = c->Eip;
-        passed_addr = e->NumberParameters >= 2 ? (uint32_t)e->ExceptionInformation[1] : c->Esp;
+            && e->NumberParameters >= 2 && in_stacks(addr))) {
+        passed_where = c->CONTEXT_IP;
+        passed_addr = e->NumberParameters >= 2 ? addr : c->CONTEXT_SP;
+#    ifdef _WIN64
+        __asm__ volatile("movq %0, %%rsp\n\tcall *%1"
+            :
+            : "r"(handler_stack + sizeof handler_stack - 64), "r"(report_stack_passed)
+            : "memory");
+#    else
         __asm__ volatile("movl %0, %%esp\n\tcall *%1"
             :
             : "r"(handler_stack + sizeof handler_stack - 16), "r"(report_stack_passed)
             : "memory");
+#    endif
     }
-    if (e->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && in_ps1_ram(c->Eip)) {
-        stop(RAM_JUMP, c->Eip, e->NumberParameters >= 2 ? (uint32_t)e->ExceptionInformation[1] : 0);
+    if (e->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && in_ps1_ram(c->CONTEXT_IP)) {
+        stop(RAM_JUMP, c->CONTEXT_IP, addr);
     }
-    if (e->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || e->NumberParameters < 2 || !in_game_code(c->Eip)) {
-        /* On a stack of the game's code with no frame handler in its chain
-         * (threads.c), the system would end the program without running
-         * last_chance. */
-        if (in_stacks(c->Esp) && ((NT_TIB*)NtCurrentTeb())->ExceptionList == (void*)-1) {
+    if (e->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || e->NumberParameters < 2
+        || !port_memory_is_game_code(c->CONTEXT_IP)) {
+        /* On a stack of the game's code the system finds no way back to
+         * last_chance, and would end the program without running it: on
+         * 32-bit Windows with no frame handler in the stack's chain
+         * (threads.c), on 64-bit Windows since the game's code has no table
+         * that says how to leave it. */
+#    ifdef _WIN64
+        if (in_stacks(c->CONTEXT_SP) && e->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
+#    else
+        if (in_stacks(c->CONTEXT_SP) && ((NT_TIB*)NtCurrentTeb())->ExceptionList == (void*)-1) {
+#    endif
             return last_chance(info);
         }
         return EXCEPTION_CONTINUE_SEARCH;
     }
-    addr = (uint32_t)e->ExceptionInformation[1];
+#    ifdef _WIN64
+    /* The context has them in the order x86-64 encodes them. */
+    memcpy(cpu.reg, &c->Rax, sizeof cpu.reg);
+#    else
     cpu.reg[EAX] = c->Eax;
     cpu.reg[ECX] = c->Ecx;
     cpu.reg[EDX] = c->Edx;
@@ -499,11 +536,15 @@ static LONG CALLBACK fault(EXCEPTION_POINTERS* info) {
     cpu.reg[EBP] = c->Ebp;
     cpu.reg[ESI] = c->Esi;
     cpu.reg[EDI] = c->Edi;
-    cpu.ip = c->Eip;
+#    endif
+    cpu.ip = c->CONTEXT_IP;
     /* ExceptionInformation[0] is 8 for a fault on executing addr. */
     if (e->ExceptionInformation[0] == 8 || !handle(&cpu, addr)) {
-        stop("a memory fault in the game's code", c->Eip, addr);
+        stop("a memory fault in the game's code", c->CONTEXT_IP, addr);
     }
+#    ifdef _WIN64
+    memcpy(&c->Rax, cpu.reg, sizeof cpu.reg);
+#    else
     c->Eax = cpu.reg[EAX];
     c->Ecx = cpu.reg[ECX];
     c->Edx = cpu.reg[EDX];
@@ -512,7 +553,8 @@ static LONG CALLBACK fault(EXCEPTION_POINTERS* info) {
     c->Ebp = cpu.reg[EBP];
     c->Esi = cpu.reg[ESI];
     c->Edi = cpu.reg[EDI];
-    c->Eip = cpu.ip;
+#    endif
+    c->CONTEXT_IP = cpu.ip;
     return EXCEPTION_CONTINUE_EXECUTION;
 }
 
@@ -520,7 +562,7 @@ static LONG CALLBACK fault(EXCEPTION_POINTERS* info) {
 static LONG WINAPI last_chance(EXCEPTION_POINTERS* info) {
     EXCEPTION_RECORD* e = info->ExceptionRecord;
     stop(e->ExceptionCode == EXCEPTION_ACCESS_VIOLATION ? "a memory fault" : "an exception",
-        (uint32_t)info->ContextRecord->Eip, e->NumberParameters >= 2 ? (uint32_t)e->ExceptionInformation[1] : 0);
+        info->ContextRecord->CONTEXT_IP, e->NumberParameters >= 2 ? e->ExceptionInformation[1] : 0);
     return EXCEPTION_EXECUTE_HANDLER;
 }
 #else
@@ -550,7 +592,7 @@ static void fault(int sig, siginfo_t* info, void* context) {
         stop(RAM_JUMP, cpu.ip, addr);
     }
     if (!handle(&cpu, addr)) {
-        stop(in_game_code(cpu.ip) ? "a memory fault in the game's code" : "a memory fault", cpu.ip, addr);
+        stop(port_memory_is_game_code(cpu.ip) ? "a memory fault in the game's code" : "a memory fault", cpu.ip, addr);
     }
     for (i = 0; i < REGISTERS; i++) {
         g[map[i]] = (greg_t)cpu.reg[i];

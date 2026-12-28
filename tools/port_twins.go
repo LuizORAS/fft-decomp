@@ -88,7 +88,7 @@ func portTwinCode(prefix string, routines []portRoutine) []byte {
 		for _, call := range routine.calls {
 			if _, ok := outside[call.name]; call.routine < 0 && !ok {
 				outside[call.name] = len(outside)
-				fmt.Fprintf(&out, "\nuint32_t outside_%d() __asm__(%s);", outside[call.name], cStringLiteral(prefix+call.name))
+				fmt.Fprintf(&out, "\nPORT_GAME_CALL uint32_t outside_%d() __asm__(%s);", outside[call.name], cStringLiteral(prefix+call.name))
 			}
 		}
 	}
@@ -98,7 +98,7 @@ func portTwinCode(prefix string, routines []portRoutine) []byte {
 	for index, routine := range routines {
 		out.WriteString("\n")
 		if !routine.wordsOnly {
-			fmt.Fprintf(&out, "uint32_t twin_%d(uint32_t, uint32_t, uint32_t, uint32_t) __asm__(%s);\n", index, cStringLiteral(prefix+routine.name))
+			fmt.Fprintf(&out, "PORT_GAME_CALL uint32_t twin_%d(uint32_t, uint32_t, uint32_t, uint32_t) __asm__(%s);\n", index, cStringLiteral(prefix+routine.name))
 		}
 		fmt.Fprintf(&out, "static const uint32_t words_%d[] = {", index)
 		for offset := 0; offset+4 <= len(routine.text); offset += 4 {

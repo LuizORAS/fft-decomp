@@ -260,7 +260,13 @@ void* port_run_hook_targets[HOOKS];
 void port_run_hook_hit(int index, uintptr_t* arguments);
 
 /* clang-format off */
-#if defined(__x86_64__) && !defined(_WIN32)
+#if defined(__x86_64__)
+/* The stub calls hook_hit with the host's calling convention. */
+#    ifdef _WIN32
+#        define HOOK_CALL(i) "movl $" #i ", %ecx\n" "movq %rsp, %rdx\n" "andq $-16, %rsp\n" "subq $32, %rsp\n"
+#    else
+#        define HOOK_CALL(i) "movl $" #i ", %edi\n" "movq %rsp, %rsi\n" "andq $-16, %rsp\n"
+#    endif
 #    define HOOK_STUB(i)                                          \
         ".globl port_run_hook_stub_" #i "\n"                      \
         "port_run_hook_stub_" #i ":\n"                            \
@@ -272,9 +278,7 @@ void port_run_hook_hit(int index, uintptr_t* arguments);
         "pushq %rdx\n"                                            \
         "pushq %rsi\n"                                            \
         "pushq %rdi\n"                                            \
-        "movl $" #i ", %edi\n"                                    \
-        "movq %rsp, %rsi\n"                                       \
-        "andq $-16, %rsp\n"                                       \
+        HOOK_CALL(i)                                              \
         "call port_run_hook_hit\n"                                \
         "leaq -48(%rbp), %rsp\n"                                  \
         "popq %rdi\n"                                             \

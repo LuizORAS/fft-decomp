@@ -256,14 +256,21 @@ func readPEPortProgram(path string) (map[string]uint32, string, error) {
 		return nil, "", err
 	}
 	defer file.Close()
-	header, ok := file.OptionalHeader.(*pe.OptionalHeader32)
-	if !ok {
-		return nil, "", errors.New("it is no 32-bit program")
+	var characteristics uint16
+	var base uint64
+	prefix := ""
+	switch header := file.OptionalHeader.(type) {
+	case *pe.OptionalHeader32:
+		characteristics, base, prefix = header.DllCharacteristics, uint64(header.ImageBase), "_"
+	case *pe.OptionalHeader64:
+		characteristics, base = header.DllCharacteristics, header.ImageBase
+	default:
+		return nil, "", errors.New("it is no program")
 	}
-	if header.DllCharacteristics&pe.IMAGE_DLLCHARACTERISTICS_NX_COMPAT == 0 {
+	if characteristics&pe.IMAGE_DLLCHARACTERISTICS_NX_COMPAT == 0 {
 		return nil, "", errors.New("it lacks NX_COMPAT, so its data is executable where DEP is opt-in")
 	}
-	if header.DllCharacteristics&pe.IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE != 0 {
+	if characteristics&pe.IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE != 0 {
 		return nil, "", errors.New("its base is dynamic, and it must be fixed")
 	}
 	if file.FileHeader.Characteristics&pe.IMAGE_FILE_LARGE_ADDRESS_AWARE == 0 {
@@ -278,8 +285,12 @@ func readPEPortProgram(path string) (map[string]uint32, string, error) {
 			if err != nil {
 				return nil, "", err
 			}
-			if cname, ok := strings.CutPrefix(name, "_"); ok {
-				symbols[cname] = header.ImageBase + file.Sections[section-1].VirtualAddress + symbol.Value
+			if cname, ok := strings.CutPrefix(name, prefix); ok {
+				address := base + uint64(file.Sections[section-1].VirtualAddress) + uint64(symbol.Value)
+				if address > math.MaxUint32 {
+					return nil, "", fmt.Errorf("%s lies at 0x%x, past the 4 GiB a pointer of the game's code reaches", cname, address)
+				}
+				symbols[cname] = uint32(address)
 			}
 		}
 		index += int(symbol.NumberOfAuxSymbols)

@@ -17,12 +17,16 @@
 #include <string.h>
 #ifdef _WIN32
 #    include <windows.h>
-#    define SYMBOL(name) "_" #name
 #else
 #    include <sys/mman.h>
+#endif
+#if defined(_WIN32) && !defined(__x86_64__)
+#    define SYMBOL(name) "_" #name
+#else
 #    define SYMBOL(name) #name
 #endif
 
+#include "bridge.h"
 #include "fft/port.h"
 #include "memory.h"
 #include "threads.h"
@@ -58,7 +62,7 @@ typedef struct run_state {
  * same each time: two values on its stack. */
 run_state_t* run_state;
 uintptr_t run_stack, run_target;
-void run_insn(run_state_t* state, void* code);
+void PORT_GAME_CALL run_insn(run_state_t* state, void* code);
 void run_back(void);
 /* clang-format off */
 #ifdef __x86_64__
@@ -354,12 +358,12 @@ static int deeper(int depth) {
     return depth == never ? 0 : deeper(depth + 1) + frame[0];
 }
 
-static void overflow(void) {
+static void PORT_GAME_CALL overflow(void) {
     deeper(0);
 }
 
 static int start_overflow(void) {
-    port_thread_switch(port_thread_new(overflow));
+    port_thread_switch(port_thread_new((void (*)(void))overflow));
     return 0;
 }
 
@@ -370,7 +374,13 @@ int main(int argc, char** argv) {
     if (!port_memory_init()) {
         return 1;
     }
-#ifdef _WIN32
+#if defined(_WIN32) && defined(__x86_64__)
+    /* Where the jmp to run_back reaches. */
+    for (i = 0; !code && i < 0x1000; i++) {
+        code = VirtualAlloc(
+            (void*)(0x30000000 + (uintptr_t)i * 0x10000), 4096, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+    }
+#elif defined(_WIN32)
     code = VirtualAlloc(NULL, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
 #else
 #    ifdef __x86_64__

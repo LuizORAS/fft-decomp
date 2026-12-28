@@ -98,13 +98,13 @@ func TestPortChangedSourcesAreThoseOfTheRowsAnOptionChanges(t *testing.T) {
 }
 
 func TestPortTargetSelection(t *testing.T) {
-	for selection, want := range map[string]string{"": "linux32 linux64 win32", "win32": "win32", "win32 linux32": "linux32 win32", " linux64 ": "linux64"} {
+	for selection, want := range map[string]string{"": "linux32 linux64 win32 win64", "win32": "win32", "win32 linux32": "linux32 win32", " linux64 ": "linux64"} {
 		targets, err := portTargetSelection(selection)
 		if got := strings.Join(targets, " "); err != nil || got != want {
 			t.Fatalf("%q: %q %v, want %q", selection, got, err, want)
 		}
 	}
-	if _, err := portTargetSelection("linux32 macos"); err == nil || !strings.Contains(err.Error(), "unknown port target macos: the port builds linux32, linux64, win32") {
+	if _, err := portTargetSelection("linux32 macos"); err == nil || !strings.Contains(err.Error(), "unknown port target macos: the port builds linux32, linux64, win32, win64") {
 		t.Fatalf("unknown target: %v", err)
 	}
 }

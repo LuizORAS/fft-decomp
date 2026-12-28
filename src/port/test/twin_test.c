@@ -40,8 +40,8 @@
 
 /* A function of the port that takes up to twelve words, four in registers on
  * the PS1 and the rest on its stack. */
-typedef uint32_t (*native_t)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
-    uint32_t, uint32_t, uint32_t);
+typedef uint32_t(PORT_GAME_CALL* native_t)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
+    uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
 
 /* A function a routine calls, at its address on the PS1: another routine of
  * the table (its index), or, when routine is -1, the port's function, which
@@ -59,7 +59,7 @@ typedef struct callee {
  * it: the port's C for that one does its work. */
 typedef struct routine {
     const char* name;
-    uint32_t (*twin)(uint32_t, uint32_t, uint32_t, uint32_t);
+    uint32_t(PORT_GAME_CALL* twin)(uint32_t, uint32_t, uint32_t, uint32_t);
     uint32_t address;
     uint32_t count;
     const uint32_t* words;
@@ -640,12 +640,12 @@ uint32_t __wrap_CdControl(uint32_t command, uint32_t parameter, uint32_t result)
 }
 
 uint32_t __wrap_CdDataCallback(uint32_t callback) {
-    uint32_t word = as_the_ps1s_function(callback);
+    uint32_t word = as_the_ps1s_function((uint32_t)port_bridge_called_back(callback));
     return record("CdDataCallback", 1, &word);
 }
 
 uint32_t __wrap_CdReadyCallback(uint32_t callback) {
-    uint32_t word = as_the_ps1s_function(callback);
+    uint32_t word = as_the_ps1s_function((uint32_t)port_bridge_called_back(callback));
     return record("CdReadyCallback", 1, &word);
 }
 
@@ -1247,7 +1247,7 @@ static unsigned thread_of[SLOTS_MAX], threads_started, thread_switches, threads_
 /* Whether the slot's thread next runs from the start of its code. */
 static int starts[SLOTS_MAX];
 
-static void start_thread(int slot, void (*code)(void)) {
+static void start_thread(int slot, port_game_function_t code) {
     *slot_word(slot, SLOT_STACK) = (uint32_t)(uintptr_t)slot_word(slot, SLOT_TOP);
     *slot_word(slot, SLOT_CODE) = (uint32_t)(uintptr_t)code;
     *slot_word(slot, SLOT_RUNNING) = any() | 1;
@@ -1283,11 +1283,11 @@ static void hook_called(uint32_t address) {
 }
 
 /* The twins' hooks, in the place of the game's. */
-void battle_script_route_event_input(void) {
+void PORT_GAME_CALL battle_script_route_event_input(void) {
     hook();
 }
 
-void world_script_update_event_input_state(void) {
+void PORT_GAME_CALL world_script_update_event_input_state(void) {
     hook();
 }
 
@@ -1368,7 +1368,7 @@ static void __attribute__((noinline)) yield_deep(int depth, int slot, unsigned t
 
 static uint32_t call_arguments[4], call_result;
 
-static uint32_t call_target(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
+static uint32_t PORT_GAME_CALL call_target(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
     call_arguments[0] = a0, call_arguments[1] = a1, call_arguments[2] = a2, call_arguments[3] = a3;
     return call_result;
 }
@@ -1412,7 +1412,7 @@ static void call_on_main_stack(void) {
 }
 
 /* A thread that never ends. */
-static void runs_on(void) {
+static void PORT_GAME_CALL runs_on(void) {
     int slot = *scheduler->current;
     unsigned thread = thread_of[slot];
     goes_on(slot, thread, 1);
@@ -1428,7 +1428,7 @@ static void runs_on(void) {
 }
 
 /* One that ends, as with thread_exit_current. */
-static void ends(void) {
+static void PORT_GAME_CALL ends(void) {
     int slot = *scheduler->current;
     unsigned thread = thread_of[slot];
     goes_on(slot, thread, 1);
@@ -1439,7 +1439,7 @@ static void ends(void) {
 }
 
 /* One that returns after a yield, and so starts again. */
-static void starts_again(void) {
+static void PORT_GAME_CALL starts_again(void) {
     static unsigned last;
     int slot = *scheduler->current;
     unsigned thread = thread_of[slot];
@@ -1458,7 +1458,7 @@ static uint32_t low_word;
 
 /* One that reads through a null pointer, which memory.c's handler does on
  * the RAM. */
-static void reads_low(void) {
+static void PORT_GAME_CALL reads_low(void) {
     goes_on(1, thread_of[1], 1);
     low_word = read_word((const volatile uint32_t*)(uintptr_t)0x100);
     for (;;) {
@@ -1469,7 +1469,7 @@ static void reads_low(void) {
 /* The main loop: it starts, stops and resumes threads at random, and copies
  * a slot to put it back later, as the game does with the event's. */
 static void test_threads(const scheduler_t* module, int count) {
-    static void (*const codes[])(void) = { runs_on, ends, starts_again };
+    static const port_game_function_t codes[] = { runs_on, ends, starts_again };
     uint8_t* copy = (uint8_t*)(uintptr_t)(ARENA + 0x1000);
     unsigned copied = 0;
     int i, copy_slot = 0, copy_starts = 0;
@@ -2074,7 +2074,7 @@ enum { STREAM_SECTORS = 48, STREAM_RECORD_BYTES = 32, STREAM_PAYLOAD_BYTES = 201
 
 /* The frame callback data_ready_callback calls, the same function on both
  * sides: it counts its calls in the RAM. */
-static void stream_frame_callback(void) {
+static void PORT_GAME_CALL stream_frame_callback(void) {
     (*(uint32_t*)(uintptr_t)STREAM_OUT)++;
 }
 
@@ -2140,7 +2140,7 @@ static uintptr_t loop_frame;
 static void* program_thread;
 
 /* Resets, and never returns. */
-static void reset(void) {
+static void PORT_GAME_CALL reset(void) {
     uint32_t stored = 0;
     find("main_restore_game_loop_stack_pointer")->twin((uint32_t)(uintptr_t)&stored, 0, 0, 0);
     differs("main_restore_game_loop_stack_pointer", "where it goes: it returned");
@@ -2164,7 +2164,7 @@ static int __attribute__((noinline)) reset_from(int depth) {
 }
 
 /* The game loop, which a reset starts again, in the place of the game's. */
-void main_system_run_game_loop(void) {
+void PORT_GAME_CALL main_system_run_game_loop(void) {
     volatile char frame = 0;
     uintptr_t place = (uintptr_t)&frame;
 
@@ -2180,13 +2180,13 @@ void main_system_run_game_loop(void) {
     }
 }
 
-static void game_main(void) {
+static void PORT_GAME_CALL game_main(void) {
     uint32_t stored = 0;
     find("main_system_store_stack_pointer")->twin((uint32_t)(uintptr_t)&stored, 0, 0, 0);
     main_system_run_game_loop();
 }
 
-void (*const port_game_main)(void) = game_main;
+const port_game_function_t port_game_main = game_main;
 
 static void test_reset(void) {
     program_thread = port_thread_current();

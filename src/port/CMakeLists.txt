@@ -55,6 +55,13 @@ add_subdirectory(${FFT_ROOT}/external/psyz/psyz psyz)
 # SSE. A division pushes its divisor (divide.h), so nothing may lie below the
 # stack pointer.
 #
+# On Windows mingw-w64's GCC writes that code as COFF objects itself, with
+# the System V calling convention, the one it gives 4-byte pointers; the rest
+# of the program has Microsoft's (bridge.h). There sizeof and the difference of
+# two pointers have 8 bytes, not the PS1's 4: sizeof is made 4, and the build
+# reads the compiler's first tree for the differences
+# (checkPortPointerDifferences in tools/port_abi.go).
+#
 # The options the code compiles with follow the target.
 function(fft_port_game target)
     set_target_properties(${target} PROPERTIES C_STANDARD 90 C_EXTENSIONS ON)
@@ -68,6 +75,11 @@ function(fft_port_game target)
         -Werror=implicit-function-declaration)
     if(WIN32)
         target_compile_options(${target} PRIVATE -mno-ms-bitfields)
+        if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+            target_compile_definitions(${target} PRIVATE PORT_X86_64)
+            target_compile_options(${target} PRIVATE -mx32 -mabi=sysv -mcmodel=small -mno-sse -mno-red-zone)
+            target_compile_options(${target} PRIVATE "-Dsizeof=(unsigned)sizeof" -fdump-tree-original)
+        endif()
     elseif(CMAKE_SIZEOF_VOID_P EQUAL 8)
         target_compile_definitions(${target} PRIVATE PORT_X86_64)
         target_compile_options(${target} PRIVATE -mx32 -Wa,--64 -fPIE -mno-sse -mno-red-zone)
@@ -103,7 +115,8 @@ fft_port_game(fft_traps ${FFT_PORT_OPTIONS})
 
 # The port's platform layer: the PS1's memory (memory.c), the game's threads
 # (threads.c), the reset (reset.c), the R3000's divisions (divide.c), the
-# loader of the player's disc (loader.c) and the program's main (main.c), in C99 with the system's
+# functions PSY-Z calls back on 64-bit Windows (bridge.c), the loader of the
+# player's disc (loader.c) and the program's main (main.c), in C99 with the system's
 # headers and what they give the game's code (include/fft/port.h). In a 64-bit
 # program it reaches the game's globals as the game's code does (-fPIE).
 function(fft_port_platform target)
@@ -119,7 +132,7 @@ endfunction()
 
 # This library does not see PSY-Z's headers, whose setjmp.h (the PS1's) would
 # hide the system's from reset.c.
-add_library(fft_platform STATIC divide.c memory.c reset.c threads.c)
+add_library(fft_platform STATIC bridge.c divide.c memory.c reset.c threads.c)
 fft_port_platform(fft_platform)
 
 # The loader reads the disc (disc.c), checks it with SHA-256 (sha256.c)
@@ -135,13 +148,18 @@ fft_port_platform(fft_loader)
 # program addresses only when large address aware, and it loads at a fixed
 # base, which Linux gives a program that is not position-independent and
 # Windows one without the dynamic base. On Windows it links the compiler's
-# libraries in, so that it needs only the system's. A 64-bit Linux program's
+# libraries in, so that it needs only the system's. A 64-bit program's
 # base is 0x20000000: within 2 GiB of the PS1's RAM, which an instruction
 # reaches, and above the scratchpad (0x1F800000), so that the heap, which
 # Linux starts up to 1 GiB past the program's end, never holds its address.
 function(fft_port_program target)
     if(WIN32)
-        target_link_options(${target} PRIVATE -static -Wl,--large-address-aware -Wl,--disable-dynamicbase)
+        target_link_options(${target} PRIVATE -static -Wl,--disable-dynamicbase)
+        if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+            target_link_options(${target} PRIVATE -Wl,--image-base=0x20000000 -Wl,--disable-high-entropy-va)
+        else()
+            target_link_options(${target} PRIVATE -Wl,--large-address-aware)
+        endif()
     elseif(CMAKE_SIZEOF_VOID_P EQUAL 8)
         target_link_options(${target} PRIVATE -no-pie -Wl,-Ttext-segment=0x20000000)
     else()
@@ -182,7 +200,10 @@ fft_port_program(fft_memory_test)
 # (--wrap).
 add_library(fft_twin_operations OBJECT EXCLUDE_FROM_ALL test/gte_operations.c test/divisions.c)
 fft_port_game(fft_twin_operations ${FFT_PORT_OPTIONS})
-add_executable(fft_twin_test EXCLUDE_FROM_ALL test/twin_test.c $<TARGET_OBJECTS:fft_twin_operations>)
+if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set_property(SOURCE test/gte_operations.c PROPERTY COMPILE_OPTIONS -include ${CMAKE_CURRENT_SOURCE_DIR}/test/gte_bridges.h)
+endif()
+add_executable(fft_twin_test EXCLUDE_FROM_ALL test/twin_test.c ${CMAKE_BINARY_DIR}/link/twin_bridges.c $<TARGET_OBJECTS:fft_twin_operations>)
 fft_port_platform(fft_twin_test)
 target_include_directories(fft_twin_test PRIVATE ${CMAKE_BINARY_DIR}/test)
 target_link_options(fft_twin_test PRIVATE @${CMAKE_BINARY_DIR}/link/twins.rsp ${CMAKE_BINARY_DIR}/link/globals.ld
@@ -207,7 +228,7 @@ fft_port_program(fft_loader_test)
 # the game's code (link/native.c), the traps and stops (link/traps.c) and the globals at
 # their PS1 addresses (link/globals.ld, a script that adds to the linker's
 # own).
-add_executable(fft_port EXCLUDE_FROM_ALL main.c replay.c run.c settings.c ${CMAKE_BINARY_DIR}/link/native.c $<TARGET_OBJECTS:fft_traps>)
+add_executable(fft_port EXCLUDE_FROM_ALL main.c replay.c run.c settings.c ${CMAKE_BINARY_DIR}/link/native.c ${CMAKE_BINARY_DIR}/link/bridges.c $<TARGET_OBJECTS:fft_traps>)
 fft_port_platform(fft_port)
 target_link_options(fft_port PRIVATE @${CMAKE_BINARY_DIR}/link/objects.rsp ${CMAKE_BINARY_DIR}/link/globals.ld)
 set_property(TARGET fft_port PROPERTY LINK_DEPENDS ${CMAKE_BINARY_DIR}/link/objects.rsp ${CMAKE_BINARY_DIR}/link/globals.ld)

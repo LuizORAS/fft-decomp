@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"debug/dwarf"
 	"encoding/binary"
 	"fmt"
 	"os"
@@ -136,9 +137,9 @@ func TestPortLinkFilesNameEachSymbolWithTheTargetsPrefix(t *testing.T) {
 	if !strings.Contains(globals, "\"g_main_value\" = 0x80010800;\n\"world.g_a\" = 0x800e0800;\n") {
 		t.Fatalf("globals:\n%s", globals)
 	}
-	traps := string(portTrapsSource("_", map[string]string{portTrapSymbol("world", "battle_helper"): "world calls battle_helper"}))
+	traps := string(portTrapsSource("_", "port_trap", map[string]string{portTrapSymbol("world", "battle_helper"): "world calls battle_helper"}))
 	for _, want := range []string{
-		"void port_trap(const char *call) __attribute__((noreturn));\n",
+		"void port_trap(const char *call) __asm__(\"_port_trap\") __attribute__((noreturn));\n",
 		"void trap_0(void) __asm__(\"_trap.world.battle_helper\");\nvoid trap_0(void) {\n    port_trap(\"world calls battle_helper\");\n}\n",
 	} {
 		if !strings.Contains(traps, want) {
@@ -154,6 +155,42 @@ func TestPortLinkFilesNameEachSymbolWithTheTargetsPrefix(t *testing.T) {
 	}
 	if _, err := cmakeCacheValue(dir, "CMAKE_NM"); err == nil {
 		t.Fatal("a variable the cache lacks")
+	}
+}
+
+func TestPortBridgesPassWhatTheirFunctionsTake(t *testing.T) {
+	bridges := string(portBridgesSource(map[string]bool{"VSync": true, "OpenEvent": true, "printf": true}))
+	if !strings.HasSuffix(bridges, "\n\nPORT_BRIDGE_CALLBACK_4(0, \"OpenEvent\")\nPORT_BRIDGE(1, \"VSync\")\nPORT_BRIDGE_VARIADIC(2, \"printf\")\n") {
+		t.Fatalf("bridges:\n%s", bridges)
+	}
+	word := &dwarf.IntType{BasicType: dwarf.BasicType{CommonType: dwarf.CommonType{ByteSize: 4, Name: "int"}}}
+	callback := &dwarf.TypedefType{CommonType: dwarf.CommonType{Name: "f"}, Type: &dwarf.PtrType{Type: &dwarf.FuncType{}}}
+	take := func(parameters ...dwarf.Type) portSignature {
+		return portSignature{result: word, parameters: parameters, names: make([]string, len(parameters))}
+	}
+	for _, test := range []struct {
+		name      string
+		signature portSignature
+		passes    bool
+	}{
+		{"VSync", take(word), true},
+		{"VSyncCallback", take(callback), true},
+		{"OpenEvent", take(word, word, word, callback), true},
+		{"printf", portSignature{result: word, parameters: []dwarf.Type{word}, names: []string{""}, variadic: true}, true},
+		{"LoadTPage", take(word, word, word, word, word, word, word), true},
+		{"LoadTPage", take(word, word, word, word, word, word, word, word), false},
+		{"VSyncCallback", take(word), false},
+		{"NewCallback", take(callback), false},
+		{"DMACallback", take(word, callback), true},
+		{"port_thread_new", take(callback), true},
+		{"OpenEvent", take(word, word, callback, word), false},
+		{"FntPrint", portSignature{result: word, variadic: true}, false},
+		{"VSync", take(&dwarf.StructType{StructName: "RECT"}), false},
+		{"VSync", portSignature{result: &dwarf.FloatType{}}, false},
+	} {
+		if differ := portBridgeDifferences(map[string]portSignature{test.name: test.signature}); (len(differ) == 0) != test.passes {
+			t.Errorf("%s: %v", test.name, differ)
+		}
 	}
 }
 
@@ -229,13 +266,13 @@ func TestReadArchiveSymbolsTakesTheIndexsCNames(t *testing.T) {
 
 func TestPortNativeSourceGivesEachRowItsFunction(t *testing.T) {
 	sections := portGameSections(false)
-	native := string(portNativeSource("", false, sections, []string{"battle_helper", "", "main.main", "battle_helper"},
+	native := string(portNativeSource("", false, false, sections, []string{"battle_helper", "", "main.main", "battle_helper"},
 		[]portChange{{0, "battle_helper", 5}}, 2))
 	for _, want := range []string{
-		"void row_0(void) __asm__(\"battle_helper\");\nvoid row_1(void) __asm__(\"main.main\");\n",
-		"static void (*const natives[4])(void) = {\n    row_0,\n    0,\n    row_1,\n    row_0,\n};\n",
+		"void PORT_GAME_CALL row_0(void) __asm__(\"battle_helper\");\nvoid PORT_GAME_CALL row_1(void) __asm__(\"main.main\");\n",
+		"static const port_game_function_t natives[4] = {\n    row_0,\n    0,\n    row_1,\n    row_0,\n};\n",
 		"row < 4 ? (uint32_t)(uintptr_t)natives[row] : 0;",
-		"void (*const port_game_main)(void) = row_1;\n",
+		"const port_game_function_t port_game_main = row_1;\n",
 		"\".pushsection .text.sorted.fft_game_0,\\\"ax\\\",@progbits\\n\"\n        \".globl port_game_code_start\\n\"",
 		"\".pushsection .text.sorted.fft_game_2,\\\"ax\\\",@progbits\\n\"",
 		"void changed_0(void) __asm__(\"battle_helper.changed\");\nvoid original_0(void) __asm__(\"battle_helper.original\");\n",
@@ -247,16 +284,24 @@ func TestPortNativeSourceGivesEachRowItsFunction(t *testing.T) {
 			t.Fatalf("native.c lacks %q:\n%s", want, native)
 		}
 	}
-	wide := string(portNativeSource("", true, sections, []string{"battle_helper", "main.main"},
+	wide := string(portNativeSource("", true, false, sections, []string{"battle_helper", "main.main"},
 		[]portChange{{0, "battle_helper", 5}, {0, "battle_other", 5}}, 1))
 	if want := "\"battle_other:\\n\"\n        \"jmp *port_changed_targets+8(%rip)\\n\"\n"; !strings.Contains(wide, want) {
 		t.Fatalf("native.c of a 64-bit program lacks %q:\n%s", want, wide)
 	}
-	if none := string(portNativeSource("", false, sections, []string{"main.main"}, nil, 0)); strings.Contains(none, "jmp") ||
+	// A 64-bit Windows program: COFF, whose jumps are the wide ones.
+	windows := string(portNativeSource("", true, true, portGameSections(true), []string{"battle_helper", "main.main"},
+		[]portChange{{0, "battle_helper", 5}}, 1))
+	for _, want := range []string{"__asm__(\"main.main\")", "\"jmp *port_changed_targets+0(%rip)\\n\"\n        \".text\\n\");"} {
+		if !strings.Contains(windows, want) || strings.Contains(windows, "@function") {
+			t.Fatalf("native.c of a 64-bit Windows program lacks %q:\n%s", want, windows)
+		}
+	}
+	if none := string(portNativeSource("", false, false, sections, []string{"main.main"}, nil, 0)); strings.Contains(none, "jmp") ||
 		!strings.Contains(none, "const int port_changed_function_count = 0;\n") {
 		t.Fatalf("native.c without a changed row:\n%s", none)
 	}
-	coff := string(portNativeSource("_", false, portGameSections(true), []string{"main.main"}, nil, 0))
+	coff := string(portNativeSource("_", false, true, portGameSections(true), []string{"main.main"}, nil, 0))
 	for _, want := range []string{"__asm__(\"_main.main\")", "\".section .text$fft_game_0,\\\"x\\\"\\n\"", "\"_port_game_code_end:\\n\"", "\".text\\n\");"} {
 		if !strings.Contains(coff, want) {
 			t.Fatalf("native.c for COFF lacks %q:\n%s", want, coff)

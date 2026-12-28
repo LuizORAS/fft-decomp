@@ -36,6 +36,7 @@
 #    include <ucontext.h>
 #endif
 
+#include "bridge.h"
 #include "fft/port.h"
 #include "memory.h"
 
@@ -50,7 +51,7 @@ enum {
 };
 
 typedef struct host_thread {
-    void (*code)(void);
+    port_game_function_t code;
     int in_use;
     char* stack; /* its lowest address, above the space no stack holds */
     uint32_t stack_bytes;
@@ -124,6 +125,16 @@ static void run(void) {
 }
 
 #ifdef _WIN32
+/* The thread environment block's field for the lowest address of the stack's
+ * reservation, and what is left free at a stack's top: the 32 bytes a
+ * function may write above its return address on 64-bit Windows, and what a
+ * bridge reads above a call's own arguments there (bridge.h). */
+#    ifdef _WIN64
+enum { STACK_RESERVATION = 0x1478, TOP_BYTES = 0x100 };
+#    else
+enum { STACK_RESERVATION = 0xE0C, TOP_BYTES = 16 };
+#    endif
+
 /* The thread's information block, whose stack bounds and exception handler
  * chain belong to the stack the code runs on. */
 static NT_TIB* information_block(void) {
@@ -131,20 +142,21 @@ static NT_TIB* information_block(void) {
 }
 
 /* Gives the system thread's stack bounds to the running thread's stack: its
- * top, its end and, in the thread environment block's field at 0xE0C, the
- * lowest address of its reservation, the guard page, below which the system
- * never grows it. */
+ * top, its end and the lowest address of its reservation, the guard page, below
+ * which the system never grows it. */
 static void set_bounds(void) {
     NT_TIB* tib = information_block();
     tib->StackBase = running->stack + running->stack_bytes;
     tib->StackLimit = running->stack;
-    *(void**)((char*)tib + 0xE0C) = running->stack - GUARD_BYTES;
+    *(void**)((char*)tib + STACK_RESERVATION) = running->stack - GUARD_BYTES;
 }
 
 /* The running thread on its own stack, with no exception handler of the
  * stack it leaves in the chain. */
 static void __attribute__((noreturn, noinline)) on_own_stack(void) {
+#    ifndef _WIN64
     information_block()->ExceptionList = (void*)-1;
+#    endif
     set_bounds();
     run();
     stop("a thread of the game ends");
@@ -152,10 +164,17 @@ static void __attribute__((noreturn, noinline)) on_own_stack(void) {
 
 /* Where a fiber starts, on the system's stack: it moves to the thread's, 16
  * bytes aligned below its top, as GCC's code expects at a call. */
-static void CALLBACK __attribute__((force_align_arg_pointer)) start_fiber(void* thread) {
+#    ifndef _WIN64
+__attribute__((force_align_arg_pointer))
+#    endif
+static void CALLBACK start_fiber(void* thread) {
     host_thread_t* own = thread;
-    char* top = own->stack + own->stack_bytes - 16;
+    char* top = own->stack + own->stack_bytes - TOP_BYTES;
+#    ifdef _WIN64
+    __asm__ volatile("movq %0, %%rsp\n\tcall *%1" : : "r"(top), "r"(on_own_stack) : "memory");
+#    else
     __asm__ volatile("movl %0, %%esp\n\tcall *%1" : : "r"(top), "r"(on_own_stack) : "memory");
+#    endif
 }
 #endif
 
@@ -272,7 +291,7 @@ void* port_thread_new(void (*code)(void)) {
         thread = &threads[thread_count++];
     }
     thread->in_use = 1;
-    thread->code = code;
+    thread->code = (port_game_function_t)code;
     prepare(thread);
     return thread;
 }

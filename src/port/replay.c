@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "bridge.h"
 #include "changes.h"
 #include "loader.h"
 #include "loader_table.h"
@@ -42,17 +43,17 @@
 
 /* The functions the replay hooks: PSY-Z's, by their link names, and the
  * rows of MAIN the port compiles (LIBCD's stream and the sound driver). */
-extern char replay_psyz_VSync[] __asm__(LINK_NAME("VSync"));
-extern char replay_psyz_PadRead[] __asm__(LINK_NAME("PadRead"));
-extern char replay_psyz_rand[] __asm__(LINK_NAME("rand"));
-extern char replay_psyz_srand[] __asm__(LINK_NAME("srand"));
-extern char replay_psyz_CdSync[] __asm__(LINK_NAME("CdSync"));
-extern char replay_psyz_CdReady[] __asm__(LINK_NAME("CdReady"));
-extern char replay_psyz_CdReadSync[] __asm__(LINK_NAME("CdReadSync"));
-extern char replay_psyz_CdRead[] __asm__(LINK_NAME("CdRead"));
-extern char replay_psyz_CdControl[] __asm__(LINK_NAME("CdControl"));
-extern char replay_psyz_CdControlF[] __asm__(LINK_NAME("CdControlF"));
-extern char replay_psyz_CdControlB[] __asm__(LINK_NAME("CdControlB"));
+extern char replay_psyz_VSync[] __asm__(LINK_NAME(PORT_BRIDGE_PREFIX "VSync"));
+extern char replay_psyz_PadRead[] __asm__(LINK_NAME(PORT_BRIDGE_PREFIX "PadRead"));
+extern char replay_psyz_rand[] __asm__(LINK_NAME(PORT_BRIDGE_PREFIX "rand"));
+extern char replay_psyz_srand[] __asm__(LINK_NAME(PORT_BRIDGE_PREFIX "srand"));
+extern char replay_psyz_CdSync[] __asm__(LINK_NAME(PORT_BRIDGE_PREFIX "CdSync"));
+extern char replay_psyz_CdReady[] __asm__(LINK_NAME(PORT_BRIDGE_PREFIX "CdReady"));
+extern char replay_psyz_CdReadSync[] __asm__(LINK_NAME(PORT_BRIDGE_PREFIX "CdReadSync"));
+extern char replay_psyz_CdRead[] __asm__(LINK_NAME(PORT_BRIDGE_PREFIX "CdRead"));
+extern char replay_psyz_CdControl[] __asm__(LINK_NAME(PORT_BRIDGE_PREFIX "CdControl"));
+extern char replay_psyz_CdControlF[] __asm__(LINK_NAME(PORT_BRIDGE_PREFIX "CdControlF"));
+extern char replay_psyz_CdControlB[] __asm__(LINK_NAME(PORT_BRIDGE_PREFIX "CdControlB"));
 
 enum {
     HOOK_VSYNC,
@@ -128,7 +129,17 @@ uint32_t port_replay_jump;
 int port_replay_enter(uint32_t* slot);
 void port_replay_leave(uint32_t* slot);
 /* clang-format off */
-#if defined(__x86_64__) && !defined(_WIN32)
+#if defined(__x86_64__)
+/* The common entries call those two with the host's calling convention. */
+#    ifdef _WIN32
+#        define FIRST  "%rcx"
+#        define SECOND "%rdx"
+#        define SHADOW "subq $32, %rsp\n"
+#    else
+#        define FIRST  "%rdi"
+#        define SECOND "%rsi"
+#        define SHADOW
+#    endif
 int port_replay_enter_registers(uint64_t* saved);
 uint64_t port_replay_leave_registers(uint64_t value, uint64_t* ret);
 __asm__(
@@ -150,8 +161,9 @@ __asm__(
     "pushq %rsi\n"
     "pushq %rdi\n"
     "pushq $0\n" /* the value of a return at once */
-    "movq %rsp, %rdi\n"
+    "movq %rsp, " FIRST "\n"
     "andq $-16, %rsp\n"
+    SHADOW
     "call port_replay_enter_registers\n"
     "leaq -56(%rbp), %rsp\n"
     "testl %eax, %eax\n"
@@ -174,9 +186,10 @@ __asm__(
     "pushq $0\n" /* where to return */
     "pushq %rbp\n"
     "movq %rsp, %rbp\n"
-    "movq %rax, %rdi\n"
-    "leaq 8(%rsp), %rsi\n"
+    "movq %rax, " FIRST "\n"
+    "leaq 8(%rsp), " SECOND "\n"
     "andq $-16, %rsp\n"
+    SHADOW
     "call port_replay_leave_registers\n"
     "movq %rbp, %rsp\n"
     "popq %rbp\n"
