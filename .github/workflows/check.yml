@@ -105,7 +105,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [linux32, win32]
+        target: [linux32, linux64, win32, win64]
     name: port (${{ matrix.target }})
     steps:
       - uses: actions/checkout@v7
@@ -142,38 +142,42 @@ jobs:
           cat "$dir/fft_memory_test.out" "$dir/fft_twin_test.out" "$dir/fft_loader_test.out" \
             "$dir/fft_port.synthetic.out" 2>/dev/null || true
 
-      # win32's programs, which the next job runs on Windows.
-      - if: matrix.target == 'win32'
+      # A Windows target's programs, which the next job runs on Windows.
+      - if: startsWith(matrix.target, 'win')
         uses: actions/upload-artifact@v7
         with:
-          name: port-win32
+          name: port-${{ matrix.target }}
           path: |
-            build/port/win32/fft_port.exe
-            build/port/win32/fft_memory_test.exe
-            build/port/win32/fft_twin_test.exe
-            build/port/win32/fft_loader_test.exe
+            build/port/${{ matrix.target }}/fft_port.exe
+            build/port/${{ matrix.target }}/fft_memory_test.exe
+            build/port/${{ matrix.target }}/fft_twin_test.exe
+            build/port/${{ matrix.target }}/fft_loader_test.exe
           retention-days: 3
 
-  # win32's programs on Windows, as make build EDITION=port runs linux32's:
-  # the memory test, over every form and with a fault outside the game's
-  # code, a jump into the PS1's RAM and a thread past the end of its stack,
-  # which stop it with status 3; the test of the port's C of the game's
-  # assembly and of the libraries' C it compiles; the loader test over its
-  # synthetic disc; the program's settings, a group turned off by the file
-  # beside it and one of its switches back on by the command line; and the
-  # program over that disc, which must reach the game's main and stop there
-  # with status 4 (--stop-at-main).
+  # The Windows targets' programs on Windows, one job per target, as make
+  # build EDITION=port runs the Linux targets': the memory test, over every
+  # form and with a fault outside the game's code, a jump into the PS1's RAM
+  # and a thread past the end of its stack, which stop it with status 3; the
+  # test of the port's C of the game's assembly and of the libraries' C it
+  # compiles; the loader test over its synthetic disc; the program's settings,
+  # a group turned off by the file beside it and one of its switches back on by
+  # the command line; and the program over that disc, which must reach the
+  # game's main and stop there with status 4 (--stop-at-main).
   port-windows:
     needs: port
     runs-on: windows-latest
-    name: port (win32, run on Windows)
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [win32, win64]
+    name: port (${{ matrix.target }}, run on Windows)
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: port-win32
+          name: port-${{ matrix.target }}
 
       - run: |
           set -u
