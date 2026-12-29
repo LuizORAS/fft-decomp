@@ -64,8 +64,14 @@ s32 battle_ai_choose_wait_facing(void) {
         }
         battle_ai_transfer_unit_coordinates(target_id, &work.target_coords);
         direction = battle_ai_find_direction_of_target(&work.target_coords, &ai->acting_unit_coords);
+#ifdef PORT
+        /* An enemy on its own tile gives no viable direction: on the PS1 the byte past the four is 0 (QUIRKS.md). */
+        if (direction != BATTLE_AI_DIRECTION_OVERLAP && work.viability.by_direction[direction] != 0)
+            return direction;
+#else
         if (work.viability.by_direction[direction] != 0)
             return direction;
+#endif
         if (tried_any_enemy == 0) {
             ai->targetability.live.unit_targetable[target_id] = 0;
             continue;

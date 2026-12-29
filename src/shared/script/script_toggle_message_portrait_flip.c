@@ -13,6 +13,10 @@ void script_toggle_message_portrait_flip(const u8* parameters) {
     s32 i;
     s16 message_id;
 
+#ifdef PORT
+    /* The port tests the first record, where the six toggles cancel too (QUIRKS.md). */
+    record_index = 0;
+#endif
     message_id = script_load_halfword(parameters);
     for (i = 0; i < 6; i++) {
         if (g_menu_window_buffers[record_index].message_id == message_id) {

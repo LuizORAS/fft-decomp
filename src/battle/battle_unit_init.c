@@ -4,6 +4,9 @@
 #include "fft/battle_unit.h"
 #include "psx/libgpu.h"
 #include "psx/types.h"
+#ifdef PORT
+#    include "fft/port.h"
+#endif
 
 /* Claims and initializes unit runtime record for one queued unit: spritesheet VRAM
  * slot and palette, map position, displays and the three weapon/body-part
@@ -60,6 +63,10 @@ battle_unit_t* battle_unit_init(s32 map_x, s32 map_y, s32 map_level, s16 facing,
     unit->status_flags_1_4 = 0;
     battle_gfx_load_spritesheet_into_vram_slot(data, slot, runtime_id, unit, palette);
     tile = battle_map_get_tile_data_pointer(map_x, map_y, map_level);
+#ifdef PORT
+    /* An off-map point has no tile: the RAM's start stands for it, as on the PS1 (QUIRKS.md). */
+    tile = port_ram_if_null(tile);
+#endif
 #ifdef FIX_BUGS
     /* The edition clears the mount state before the tint reads it (QUIRKS.md). */
     unit->mount_state = BATTLE_UNIT_MOUNT_STATE_NONE;
@@ -203,8 +210,15 @@ battle_unit_t* battle_unit_init(s32 map_x, s32 map_y, s32 map_level, s16 facing,
     head = &g_battle_unit_list_head;
     unit->previous = *head;
     *head = unit;
+#ifdef PORT
+    /* A unit without a battle record reads the RAM's start, as on the PS1 (QUIRKS.md). */
+    stats = port_ram_if_null(unit->stats);
+    battle_gfx_set_thrown_item_graphic_palette(stats->equipment[UNIT_EQUIPMENT_SLOT_RIGHT_HAND_WEAPON], unit);
+    battle_status_init_special_flag_enabling(stats->battle_id);
+#else
     battle_gfx_set_thrown_item_graphic_palette(unit->stats->equipment[UNIT_EQUIPMENT_SLOT_RIGHT_HAND_WEAPON], unit);
     battle_status_init_special_flag_enabling(unit->stats->battle_id);
+#endif
     unit->movement.suppress_sfx_and_landing_effects = 1;
     battle_unit_update_display_by_runtime_id(unit->runtime_id);
     battle_unit_set_animation_based_on_status(unit);

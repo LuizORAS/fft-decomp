@@ -25,4 +25,8 @@ s32 world_tutorial_command_end(void) {
         world_gfx_start_increasing_fade();
         g_world_tutorial_command_active = 1;
     }
+#ifdef PORT
+    /* While the fade runs the port returns nonzero, as $v0 is there on the PS1 (QUIRKS.md). */
+    return 1;
+#endif
 }

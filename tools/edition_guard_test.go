@@ -75,7 +75,7 @@ func TestChangeRowsRenderAndValidate(t *testing.T) {
 	if err := p.validateProjectConfig(config); err != nil {
 		t.Fatal(err)
 	}
-	editions, err := parseEditions([]byte(strings.Replace(testEditionsYAML, "\neditions:", "  - {name: PORT, why: \"a port\"}\n\neditions:", 1)))
+	editions, err := parseEditions([]byte(strings.Replace(testEditionsYAML, "\neditions:", "  - {name: PORT, why: \"a port\"}\n  - {name: LATER, why: \"later\"}\n\neditions:", 1)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,8 @@ func TestChangeRowsRenderAndValidate(t *testing.T) {
 		want string
 	}{
 		{"unknown option", functionSpec{Change: []string{"FIX_BUG"}, DCHash: "00000000000000ff"}, "FIX_BUG, which is no option"},
-		{"option no edition builds", functionSpec{Change: []string{"PORT"}}, "PORT, which no edition"},
+		{"option no edition builds", functionSpec{Change: []string{"LATER"}}, "LATER, which no edition"},
+		{"port", functionSpec{Change: []string{"PORT"}}, "PORT, which changes no PS1 disc"},
 		{"option twice", functionSpec{Change: []string{"FIX_BUGS", "FIX_BUGS"}, DCHash: "00000000000000ff"}, "FIX_BUGS twice"},
 		{"no dc_hash", functionSpec{Change: []string{"FIX_BUGS"}}, "no valid dc_hash; run `make checksums EDITION=dc`"},
 		{"dc_hash without change", functionSpec{DCHash: "00000000000000ff"}, "has a dc_hash but no change"},

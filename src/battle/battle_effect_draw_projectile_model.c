@@ -1,6 +1,6 @@
 #include "fft/battle_camera.h"
 #include "fft/battle_effect.h"
-#include "psx/gte_inline.h"
+#include "psx/gte.h"
 #include "psx/libc.h"
 #include "psx/libetc.h"
 #include "psx/libgpu.h"

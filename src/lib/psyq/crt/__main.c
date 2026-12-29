@@ -8,7 +8,7 @@ register void* psyq_crt_return_address __asm__("$31");
 
 #include "psx/cpu_abi_inline.h"
 
-/* Run the table of C++ constructors once. The table is empty, and nothing calls it. */
+/* Run the table of C++ constructors once, from the call GCC puts at the start of main. The table is empty. */
 void __main(void) {
     /* Pins preserve the original scratch registers and call ABI. */
     register s32 initialized __asm__("$8");

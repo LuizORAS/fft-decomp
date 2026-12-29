@@ -17,8 +17,14 @@
  */
 void bunit_gfx_init_vram_and_start_fade(void) {
     RECT rect;
+#ifdef PORT
+    /* One array, as the PS1's stack lays the two out (QUIRKS.md). */
+    u16 buf1[16];
+    u16* buf2 = &buf1[4];
+#else
     u16 buf1[4];
     u16 buf2[12];
+#endif
     clut_t block;
 
     memcpy(block, bunit_menu_clut, sizeof(block));

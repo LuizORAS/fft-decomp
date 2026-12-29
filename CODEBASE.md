@@ -2,7 +2,8 @@
 
 How the decompiled *Final Fantasy Tactics* (`SCUS-94221`) fits together: what
 is on the disc, how control moves between modules while the game runs, the
-engine services every module uses, and where to look for a mechanic.
+engine services every module uses, where to look for a mechanic, and how the
+[native port](#the-native-port) is put together.
 
 Related pages:
 - [`AGENTS.md`](AGENTS.md): the working rules (layout, names, types, matching).
@@ -328,6 +329,90 @@ while the code names its sector or length
 ([`include/fft/disc.h`](include/fft/disc.h)); and a data row inside a
 changed function's code.
 
-The `QUIRKS.md` entries and the "Type debt / Port debt" comments are the
-candidates; the vault's Build 3 backlog page lists them and marks the
-entries an edition already fixes.
+The `QUIRKS.md` entries are the candidates; the vault's Build 3 backlog page
+lists them and marks the entries an edition already fixes.
+
+## The native port
+
+`make build EDITION=port` builds the Enhanced Edition: the Developer's Cut as
+a program for Linux and Windows, 32-bit and 64-bit, that reads the game's data
+from the player's own BIN. It draws in software into memory and opens no
+window or sound device yet. [`AGENTS.md`](AGENTS.md) ("The port") has its
+rules, and [Building the native port](docs/guides/Building%20the%20native%20port.md)
+says how to build, run and test it; this section says how it is put together.
+
+### One program of every module
+
+On the PS1 the overlays take turns at the same addresses. The program holds
+the code of all of them at once, and their data stay where the PS1 has them:
+
+- **Code:** each function row of `target/` whose C the port compiles gets its own copy of its source's
+  compiled object, with the names it uses bound as the PS1 link binds them
+  for that row. So a shared source uses each module's globals, and a function
+  name that several modules have is `MODULE.NAME`
+  ([`tools/port_link.go`](tools/port_link.go)).
+- **Data:** a global is its PS1 address, fixed when the program is linked. The
+  program maps the PS1's RAM at `0x80000000`, and the game loads each overlay's
+  file into its window there, as on the console. The disc's code comes along
+  and never runs: that RAM is not executable.
+- **Function addresses in data:** as a sector is read, the loader writes the
+  port's function in the data words that hold a function's address, which the
+  `relocations` of `target/` name (not in the tables of the Sony libraries
+  PSY-Z replaces).
+- **The Developer's Cut's changes:** a function an option changes is in the
+  program twice, and its name is a jump to the version its switch picks.
+
+The build writes the rest of the link from `target/` into
+`build/port/<target>/link`: the globals' addresses, each row's function, and a
+trap for each function a module names in one never in RAM with it. It links
+them with PSY-Z, SDL3 and [`src/port/`](src/port/).
+
+### What stands in for the console
+
+| On the PS1 | In the port | Where |
+|---|---|---|
+| RAM and scratchpad | Mapped at their own addresses; an access to one of the RAM's mirrors faults, where the system does not hold the address, and is done again on the RAM | [`memory.c`](src/port/memory.c) |
+| The BIOS loads MAIN; the drive reads sectors | The loader reads the BIN, checks it against `target/`'s hashes and gives each sector with the port's changes | [`loader.c`](src/port/loader.c), [`disc.c`](src/port/disc.c) |
+| Threads on stacks inside `g_threads` | A host thread context for each, on stacks at `0x80800000` | [`threads.c`](src/port/threads.c) |
+| A reset reloads the stack pointer | `longjmp` back to the game loop | [`reset.c`](src/port/reset.c) |
+| Interrupts, as time passes | A counted clock: each vertical blank the game waits for is one frame, and what is due comes then | [`main.c`](src/port/main.c), PSY-Z |
+| Divisions that never trap | A call in place of each division instruction | [`divide.h`](src/port/divide.h) |
+| The Sony libraries | PSY-Z, and the project's own C where a function computes or fills memory | [`external/psyz`](external/psyz), our fork, `portPsyqSources` in [`tools/port.go`](tools/port.go) |
+| Routines in assembly | A C twin beside each `.s`, save LIBCARD's two templates | `src/<module>/<name>.c` |
+| One calling convention | On 64-bit Windows, a bridge for each call between the game's code and the rest | [`bridge.h`](src/port/bridge.h) |
+
+### From start to the game's `main`
+
+[`src/port/main.c`](src/port/main.c) reads the options and the settings
+([`settings.c`](src/port/settings.c), [`changes.c`](src/port/changes.c)),
+maps the memory, starts the loader, which puts MAIN in the RAM, sets PSY-Z's
+clock and drive, and runs the game's `main` on the game's main thread. From
+there the flow is the one under [Boot and the game loop](#boot-and-the-game-loop).
+
+### How it is checked
+
+| Check | What it compares | When |
+|---|---|---|
+| Types | The layout of each type the game's headers and PSY-Z's both define | `make build EDITION=port` |
+| Memory | The fault handler, over each form of memory access in the game's code | the same |
+| Twins | The port's C of what is assembly, and the libraries' C, against the PS1's words in an R3000 interpreter | the same |
+| Loader | A synthetic disc, and the BIN when it is there, with the switches on and off | the same |
+| Program | Its run to the title menu, and the picture there with the emulator's | the same, with the BIN and the picture `make smoke` left |
+| Replay | The RAM at each wait for the vertical blank, against a trace of the emulator's run | `make trace`, then `make port-replay` |
+| Route | The pictures along a new game to its save, then Continue to the formation screen, with the emulator's | `make port-route` |
+
+A Windows target's tests and program run on Windows; CI does that without the
+BIN.
+
+### Where to change it
+
+| To change | Look at |
+|---|---|
+| What the game's C does only in the port | `#ifdef PORT` in the function's source, and its `QUIRKS.md` entry |
+| What the platform gives the game's code | [`include/fft/port.h`](include/fft/port.h) |
+| Compiler flags, or the program's link | [`src/port/CMakeLists.txt`](src/port/CMakeLists.txt) |
+| A switch of the Developer's Cut's changes | [`target/switches.yaml`](target/switches.yaml), [`tools/port_switches.go`](tools/port_switches.go) |
+| How a run is scripted (`--step`, `--shot`) | [`run.c`](src/port/run.c) |
+| How a trace is followed and compared | [`replay.c`](src/port/replay.c), [`tools/port_replay.go`](tools/port_replay.go) |
+| Video, sound, CD, pad or card emulation | the PSY-Z fork |
+| A test | [`src/port/test/`](src/port/test/), and the `tools/port_*.go` that writes its input |

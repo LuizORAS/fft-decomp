@@ -809,6 +809,9 @@ extern char g_psyq_gpu_font_text_pool[FNT_MAX_SPRT];
 extern SPRT_8 g_psyq_gpu_font_sprite_pool[FNT_MAX_SPRT];
 extern u16 g_psyq_gpu_font_tpage;
 extern u16 g_psyq_gpu_font_clut;
+/* The low byte of the immediate in FntLoad's code that adds 128, the CLUT's row past the texture's, to y:
+ * main_gfx_load_efc_fnt writes it (QUIRKS.md). */
+extern u8 g_psyq_gpu_font_clut_y_offset_immediate;
 extern int g_psyq_gpu_sync_deadline;
 extern int g_psyq_gpu_sync_poll_count;
 extern const int g_psyq_gpu_vram_width_lookup[5];

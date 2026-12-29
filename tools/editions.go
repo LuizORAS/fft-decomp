@@ -24,6 +24,12 @@ import (
 
 const editionsPath = modulesConfigDir + "/editions.yaml"
 
+// portOption is the option of the native port. An edition that builds it is
+// a program for another machine, not a PS1 disc: make build builds it
+// (buildPort), the other commands refuse it, and no function's change lists
+// it.
+const portOption = "PORT"
+
 // editionsFile is target/editions.yaml.
 type editionsFile struct {
 	Comment  string
@@ -157,7 +163,8 @@ func validateEditions(editions *editionsFile, fail func(string, ...any)) {
 
 // withEdition returns the project that builds edition name: its options as
 // preprocessor definitions and its outputs under build/<name>/. An empty name
-// is the original disc.
+// is the original disc; an edition that builds PORT is refused (make build
+// builds it with buildPort).
 func (p project) withEdition(config *projectConfig, name string) (project, error) {
 	if name == "" {
 		return p, nil
@@ -168,6 +175,9 @@ func (p project) withEdition(config *projectConfig, name string) (project, error
 	edition := config.Editions.edition(name)
 	if edition == nil {
 		return p, fmt.Errorf("unknown edition %q; %s declares %s", name, editionsPath, strings.Join(config.Editions.names(), ", "))
+	}
+	if slices.Contains(edition.Options, portOption) {
+		return p, fmt.Errorf("edition %s builds the native port (option %s), not a PS1 disc: make build EDITION=%s builds it, and the PS1 commands do not take it", name, portOption, name)
 	}
 	p.edition = name
 	p.options = slices.Clone(edition.Options)
@@ -214,10 +224,10 @@ var (
 )
 
 // validateConditionals checks every #if, #ifdef, #ifndef and #elif of the C
-// sources and headers: each name it tests is one the code #defines (a header
-// guard, NULL) or an option of target/editions.yaml, an option is tested only
-// as defined or not (#ifdef, #ifndef, defined()), never as a value, and no
-// code #defines an option.
+// sources and headers, apart from the port's platform code: each name it
+// tests is one the code #defines (a header guard, NULL) or an option of
+// target/editions.yaml, an option is tested only as defined or not (#ifdef,
+// #ifndef, defined()), never as a value, and no code #defines an option.
 func validateConditionals(root string, editions *editionsFile) error {
 	type test struct {
 		where string
@@ -229,6 +239,9 @@ func validateConditionals(root string, editions *editionsFile) error {
 	for _, dir := range []string{"src", "include"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
+				return err
+			}
+			if err := skipPortPlatform(root, path, entry); err != nil {
 				return err
 			}
 			extension := filepath.Ext(path)

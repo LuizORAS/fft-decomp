@@ -21,8 +21,14 @@
  * shadow pair through the cursor pair in places (`quad[2]`, `quads[buffer + 2]`): the two arrays are adjacent
  * on the stack. */
 void helpmenu_menu_run_require_help(void) {
+#ifdef PORT
+    /* One array, as the PS1's stack lays the two out (QUIRKS.md). */
+    POLY_FT4 cursor[4];
+    POLY_FT4* shadow = &cursor[2];
+#else
     POLY_FT4 cursor[2];
     POLY_FT4 shadow[2];
+#endif
     thread_t* self;
     help_navigation_record_t* navigation;
     help_navigation_record_t* entry;

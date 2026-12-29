@@ -1,0 +1,66 @@
+# The switches of the Developer's Cut's changes in the native port, which picks
+# at run time what a PS1 disc fixes at build time: on, a switch gives the
+# Developer's Cut's version of its functions and applies its data edits (the
+# rows of edits.yaml that name it); off, the game has the original's. Each
+# function an option changes and each edit is in one switch, and functions
+# that one entry of QUIRKS.md fixes together share it. title says what the game
+# does with the switch on; when says when a change of it takes effect: now,
+# battle (the next battle at the latest: the AI's list of a unit's abilities is
+# also rebuilt when the unit's equipment or status changes), screen (the next
+# time its screen opens), load (the next time the game reads its file) or
+# restart (the program's next start).
+groups:
+  - {name: difficulty, title: "What the battle AI decides"}
+  - {name: rules, title: "Rules of battles, units and errands"}
+  - {name: screens, title: "What the screens show"}
+  - {name: content, title: "Content the original keeps out of reach or in Japanese"}
+  - {name: system, title: "Memory, effects, sound, disc and memory card; off, the original's faults come back"}
+
+switches:
+  - {name: ai-ability-estimates, group: difficulty, when: now, title: "The AI counts Short Charge and Non-Charge in a charge's time and gives Throw Item its range of 4", functions: [battle_ai_load_ability_entry]}
+  - {name: ai-monster-skill, group: difficulty, when: now, title: "The AI finds the tiles on all four sides of a unit with Monster Skill, on both levels", functions: [battle_ai_build_monster_skill_tile_mask]}
+  - {name: ai-long-range, group: difficulty, when: now, title: "The AI marks the right tiles for ranges 8 to 15", functions: [battle_ai_build_targetable_tile_mask]}
+  - {name: ai-sprung-traps, group: difficulty, when: now, title: "The AI remembers the tile of a trap a unit has sprung", functions: [battle_move_start_next_post_move_event]}
+  - {name: ai-blood-suck, group: difficulty, when: now, title: "The AI's Protect allies looks for a cure of Blood Suck first", functions: [battle_ai_simulate_action_and_score]}
+  - {name: ai-innocent-faith, group: difficulty, when: battle, title: "For an Innocent unit the AI tests the Faith of the ability it lists", functions: [battle_ai_add_usable_skillset_abilities]}
+  - {name: ai-moved-origin, group: difficulty, when: now, title: "The AI aims at itself or through Reflect from the tile it acts from, before or after its move", functions: [battle_ai_evaluate_reflected_target_origins, battle_ai_evaluate_self_target_origins]}
+  - {name: oil-fire, group: rules, when: now, title: "Oil doubles fire damage", functions: [battle_formula_apply_ability_element, battle_formula_apply_weapon_element]}
+  - {name: degenerator-level-1, group: rules, when: now, title: "A Degenerator trap misses a unit of level 1", functions: [battle_action_apply_tile_trap]}
+  - {name: healing-staff-zodiac, group: rules, when: now, title: "The Healing Staff counts the zodiac compatibility once", functions: [battle_formula_weapon_heal]}
+  - {name: serpentarius-minimum, group: rules, when: now, title: "The floor of the zodiac compatibility covers Serpentarius too", functions: [battle_formula_apply_zodiac_compatibility]}
+  - {name: body-armor-roll, group: rules, when: battle, title: "A unit's random body armor takes Equip Armor into account", functions: [main_unit_calculate_entd_equipment]}
+  - {name: two-weapon-kinds, group: rules, when: battle, title: "The AI counts an attack with weapons of two kinds, one that absorbs or heals beside another, as aimed at enemies", functions: [battle_ai_build_unit_ability_list]}
+  - {name: upper-layer-targets, group: rules, when: now, title: "A tile no unit can target leaves an ability's range on the upper layer too", functions: [battle_target_clear_panels_on_untargetable_tiles]}
+  - {name: weapon-range-ids, group: rules, when: now, title: "The weapon range flag is read with the whole ability id; no ability of the game changes", functions: [battle_target_validate_weapon_target]}
+  - {name: mount-facing, group: rules, when: now, title: "A mount turns with its rider in an attack", functions: [battle_unit_face_towards_action_target, battle_unit_restore_facing_after_attack]}
+  - {name: warp-facing, group: rules, when: now, title: "A unit an event warps keeps the facing it is given", functions: [battle_unit_place_in_new_location]}
+  - {name: errand-scores, group: rules, when: now, title: "An errand tests each unit's job and scores its level from the level's own table, which changes the pay too", functions: [wldcore_proposition_determine_success]}
+  - {name: half-mp-list, group: screens, when: now, title: "The ability list rounds a halved MP cost down, as the unit pays it", functions: [battle_menu_get_unit_skillset_ability_data]}
+  - {name: item-sort-orders, group: screens, when: now, title: "Item sorts order every item; an order already stored stays as it is", functions: [equip_item_sort_list_by_criteria, world_item_sort_id_list]}
+  - {name: water-ability-names, group: screens, when: load, title: "The two water movement abilities have each other's names, and the help of what each does"}
+  - {name: ct-zero-height, group: screens, when: now, title: "CT 0 shows at the height of Quick and Missed", functions: [battle_gfx_build_next_action_result_display]}
+  - {name: please-eat-numbers, group: screens, when: now, title: "Please Eat shows the HP and MP it heals beside the level change", functions: [battle_formula_raise_level_by_one_add_status_on_caster]}
+  - {name: unit-entry-palette, group: screens, when: now, title: "A unit that enters a battle takes no tint from the mount of the unit its slot last held", functions: [battle_unit_init]}
+  - {name: unit-list-mount-cursor, group: screens, when: screen, title: "In a battle's unit list a mount's entry leads the cursor to its rider's cell", functions: [bunit_unit_build_list_index_map]}
+  - {name: full-screen-width, group: screens, when: screen, title: "The formation and the unit list draw the screen's last column", functions: [bunit_gfx_init_double_packet_buffers, world_gfx_init_double_packet_buffers]}
+  - {name: number-fields, group: screens, when: now, title: "A number wider than its field draws no blank cells", functions: [bunit_menu_script_draw_plain_number, equip_menu_script_draw_plain_number, world_menu_script_draw_plain_number]}
+  - {name: item-attack-preview, group: screens, when: now, title: "The attack preview tests for an item before it reads the ability's record; nothing visible changes", functions: [battle_menu_preview_attack_caster_stats, world_menu_preview_attack_caster_stats]}
+  - {name: music-test-name, group: content, when: now, title: "Naming the hero Music opens the Music Test", functions: [open_title_step_new_game_start]}
+  - {name: music-test-titles, group: content, when: load, title: "The Music Test lists its titles in English, across the screen", functions: [open_menu_update_music_test]}
+  - {name: book-novels, group: content, when: load, title: "The books of treasures 17 to 20 open their sound novels, in Japanese"}
+  - {name: heap-tags, group: system, when: now, title: "The heap gives neighboring blocks different tags and reserves nothing past its end", functions: [main_heap_alloc, main_heap_alloc_smd, main_heap_reserve_at]}
+  - {name: job-screen-memory, group: system, when: screen, title: "The job screen reserves all the memory its file loads into", functions: [require_overlay_open_jobstts]}
+  - {name: help-screen-memory, group: system, when: screen, title: "The help screen reserves all the memory its file loads into", functions: [require_overlay_run_helpmenu]}
+  - {name: menu-memory, group: system, when: now, title: "The menus' memory uses its last page and loses none when its records run out", functions: [battle_menu_alloc_memory, world_menu_alloc_memory]}
+  - {name: sprite-file-buffer, group: system, when: now, title: "A unit's second sprite file keeps its buffer until its read ends", functions: [battle_state_handle_open_sp2_files_state]}
+  - {name: unit-load-queue, group: system, when: now, title: "A full queue of unit graphics takes no more", functions: [battle_gfx_append_unit_graphics_load_descriptor]}
+  - {name: effect-chain, group: system, when: now, title: "An effect that ends leaves the chain of active effects whole", functions: [battle_effect_remove_secondary]}
+  - {name: effect-work-records, group: system, when: now, title: "An effect that ends frees each of its work records", functions: [battle_effect_free_state_record]}
+  - {name: effect-message-queue, group: system, when: now, title: "The messages after an action stop at the 16 their queue holds", functions: [battle_action_queue_unit_effect_messages]}
+  - {name: event-walk-latch, group: system, when: now, title: "An event's walk of an absent unit writes nothing past the units", functions: [script_block_start_thread, world_script_block_start_thread]}
+  - {name: map-color-cycles, group: system, when: now, title: "Stopping one of a map's color cycles stops that one", functions: [battle_map_stop_clut_cycle]}
+  - {name: music-unload, group: system, when: now, title: "Unloading the music that plays leaves no trace of it in the player's state", functions: [main_sound_unload_scenario_mus]}
+  - {name: music-load-refusal, group: system, when: now, title: "A music load the disc refuses gives its memory back", functions: [main_sound_start_music_load_into_free_slot, main_sound_start_music_load_into_slot]}
+  - {name: novel-music, group: system, when: now, title: "A sound novel that stops its music forgets the right track, so the next can load", functions: [wldcore_sound_novel_stop_music]}
+  - {name: movie-restart-sound, group: system, when: now, title: "A movie whose stream restarts keeps its sound", functions: [open_movie_start_cd_stream_read]}
+  - {name: card-retries, group: system, when: now, title: "A second try on the memory card goes on where the first stopped", functions: [card_file_write_buffer, world_card_read_file_chunked, world_card_write_buffer_to_file]}

@@ -1,12 +1,38 @@
-#include "psx/gte_inline.h"
+#include "psx/gte.h"
 #include "psx/libgte.h"
 
-#include "psx/cpu_return_abi.h"
-#include "psx/cpu_return_zero_inline.h"
+/* The port's compiler refuses the MIPS registers these headers reserve. */
+#ifndef PORT
+#    include "psx/cpu_return_abi.h"
+#    include "psx/cpu_return_zero_inline.h"
+#endif
 
 /* The square root of the 20.12 value `value`, as a 20.12 value, from the same table as SquareRoot0; 0 for 0.
  * The effect trajectories and launch speeds use it. */
 s32 SquareRoot12(s32 value) {
+/* The port counts the leading bits on PSY-Z's GTE and shifts as the PS1's code does: `value` by an even count to an
+ * index of the table, and its entry back by half that count. */
+#ifdef PORT
+    s32 leading;
+    s32 even;
+    s32 normalized;
+    s32 exponent;
+    s32 factor;
+
+    Psyz_GteDataWrite(PSYQ_GTE_DATA_LZCS, value);
+    leading = Psyz_GteDataRead(PSYQ_GTE_DATA_LZCR);
+    if (leading == 32) {
+        return 0;
+    }
+    even = leading & ~1;
+    normalized = even >= 24 ? (s32)((u32)value << (even - 24)) : value >> (24 - even);
+    exponent = (19 - even) >> 1;
+    factor = g_psyq_gte_sqrt_table[normalized - 64];
+    if (exponent < 0) {
+        return (u32)factor >> -exponent;
+    }
+    return (u32)factor << exponent;
+#else
     register s32 odd __asm__("$8");
     register s32 exponent __asm__("$9");
     register s32 even_leading __asm__("$10");
@@ -61,6 +87,9 @@ negative_exponent:
     goto* psyq_cpu_return_address;
 zero_result:
     PSYQ_CPU_RETURN_ZERO();
+#endif
 }
 
+#ifndef PORT
 PSYQ_CPU_RETURN_ZERO_END();
+#endif

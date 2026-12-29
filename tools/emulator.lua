@@ -62,6 +62,7 @@ local run = {
     breakpoints = {},
     checkpoints = 0,
     pending = {},
+    closers = {},
     expected = {},
 }
 
@@ -195,10 +196,18 @@ end
 
 -- Ending
 
+-- Run closer() as the run ends, however it ends, before its result: a file a
+-- script writes is complete once the emulator quits.
+local function atFinish(closer) table.insert(run.closers, closer) end
+
 local function finish(code, result)
     if run.finished then return end
     run.finished = true
     hold(nil)
+    for _, closer in ipairs(run.closers) do
+        local ok, err = pcall(closer)
+        if not ok then log('closing: %s', tostring(err)) end
+    end
     log('result: %s', result)
     local file = writer(run.dir .. '/result.txt')
     file.write(result .. '\n')
@@ -801,6 +810,7 @@ emulator = {
     address = address,
     resident = resident,
     hold = hold,
+    atFinish = atFinish,
     finish = finish,
     fail = fail,
     screenshot = screenshot,

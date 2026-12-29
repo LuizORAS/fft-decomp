@@ -3,7 +3,8 @@
 # when a module's image passes its window's end and prints the room each
 # window has left. A state lists windows resident at one time, which never
 # overlap. MAIN stays resident below the overlays, the game heap is 64 cells
-# of 2 KB from 0x801df000, and the stack starts at 0x801ff000.
+# of 2 KB from 0x801df000, and the stack lies from 0x801ff000 to the RAM's end
+# and grows down from its top.
 windows:
   - {name: main, addr: 0x80010000, end: 0x80067000, modules: [main], why: "the overlays load at g_main_low_overlay_window"}
   - {name: opening, addr: 0x80067000, end: 0x800c0000, modules: [opening], why: "OPEN's MDEC output buffers (g_open_movie_mdec_output_buffer_0)"}

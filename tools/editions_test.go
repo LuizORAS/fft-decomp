@@ -88,6 +88,19 @@ func TestEditionDefinesAndOutputs(t *testing.T) {
 	if _, err := p.withEdition(&projectConfig{}, "dc"); err == nil || !strings.Contains(err.Error(), "editions.yaml is missing") {
 		t.Fatalf("no editions file: %v", err)
 	}
+	ported, err := parseEditions([]byte(strings.Replace(testEditionsYAML, "\neditions:", "  - {name: PORT, why: \"a port\"}\n\neditions:", 1) +
+		"  - {name: port, title: \"Enhanced Edition\", options: [FIX_BUGS, NON_MATCHING, PORT]}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var problems []string
+	validateEditions(ported, func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) })
+	if len(problems) != 0 {
+		t.Fatalf("port edition: %v", problems)
+	}
+	if _, err := p.withEdition(&projectConfig{Editions: ported}, "port"); err == nil || !strings.Contains(err.Error(), "builds the native port") {
+		t.Fatalf("port edition in a PS1 command: %v", err)
+	}
 }
 
 func TestConditionalsTestDefinedNamesAndOptions(t *testing.T) {

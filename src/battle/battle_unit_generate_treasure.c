@@ -12,7 +12,12 @@ u8 battle_unit_generate_treasure(battle_stats_t* unit) {
     u32 item_id;
 
     if (g_battle_action_state != BATTLE_ACTION_STATE_EXECUTE) {
+#ifdef PORT
+        /* The port returns what $v0 holds there on the PS1, the action state (QUIRKS.md). */
+        return g_battle_action_state;
+#else
         return;
+#endif
     }
 
     count = 0;

@@ -1,5 +1,8 @@
 #include "fft/main.h"
 #include "psx/types.h"
+#ifdef PORT
+#    include "fft/port.h"
+#endif
 
 /* Advances the play-tune state machine once per frame: a pending tune
  * (MAIN_SOUND_TUNE_PENDING) starts once the scenario music has stopped; a playing tune is
@@ -14,9 +17,16 @@ s32 main_sound_update_tunes(void) {
         suzuki_music_t** tune_handles;
         suzuki_music_t** handle;
 
+#ifdef PORT
+        /* With no scenario music it reads the RAM's start, as on the PS1 (QUIRKS.md). */
+        if (suzuki_smd_is_music_playing(port_ram_if_null(g_main_sound_music.state.current_music)) != 0) {
+            return 0;
+        }
+#else
         if (suzuki_smd_is_music_playing(g_main_sound_music.state.current_music) != 0) {
             return 0;
         }
+#endif
         tune_index = g_main_sound_music.slots.tune & MAIN_SOUND_TUNE_ID_MASK;
         g_main_sound_music.slots.tune &= 0x7f;
         tune_handles = &g_main_sound_music.slots.music[1];

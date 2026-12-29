@@ -7,7 +7,7 @@
  * The item's two palettes of g_battle_gfx_item_graphic_data go to the unit's
  * CLUTs of the ITEM_A and ITEM_B rows, and its type selects the frame set of
  * the weapon SHP; a thrown weapon, any Throw ability and Throw Stone use
- * set 0x15. main_item_get_data_pointer_no_argument takes the item id still in $a0. */
+ * set 0x15. */
 void battle_gfx_set_thrown_item_graphic_palette(s32 item_id, battle_unit_t* unit) {
     item_data_t* item;
     u32 weapon_type;

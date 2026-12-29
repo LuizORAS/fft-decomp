@@ -31,7 +31,8 @@ type editsFile struct {
 }
 
 // dataEdit replaces len(Bytes) bytes in place: at Addr in Module's image, or
-// at Offset in File. Hash is the hash of the original bytes it replaces.
+// at Offset in File. Hash is the hash of the original bytes it replaces, and
+// Switch the port's switch that turns it on and off (switches.yaml).
 type dataEdit struct {
 	Module string
 	Addr   uint32
@@ -39,6 +40,7 @@ type dataEdit struct {
 	Offset uint32
 	Bytes  []byte
 	Option string
+	Switch string
 	Hash   string
 	Why    string
 }
@@ -50,6 +52,7 @@ type editYAML struct {
 	Offset uint32 `yaml:"offset"`
 	Bytes  string `yaml:"bytes"`
 	Option string `yaml:"option"`
+	Switch string `yaml:"switch"`
 	Hash   string `yaml:"hash"`
 	Why    string `yaml:"why"`
 }
@@ -90,7 +93,7 @@ func parseEdits(data []byte) (*editsFile, error) {
 			return nil, fmt.Errorf("edit %d: %w", index+1, err)
 		}
 		edits.Edits = append(edits.Edits, dataEdit{Module: item.Module, Addr: item.Addr, File: item.File, Offset: item.Offset,
-			Bytes: values, Option: item.Option, Hash: item.Hash, Why: item.Why})
+			Bytes: values, Option: item.Option, Switch: item.Switch, Hash: item.Hash, Why: item.Why})
 	}
 	return edits, nil
 }
@@ -154,6 +157,9 @@ func renderEdits(edits *editsFile) []byte {
 			place = fmt.Sprintf("module: %s, addr: 0x%08x", yamlText(e.Module), e.Addr)
 		}
 		fields := []string{place, "bytes: " + strconv.Quote(editBytesText(e.Bytes)), "option: " + yamlText(e.Option)}
+		if e.Switch != "" {
+			fields = append(fields, "switch: "+yamlText(e.Switch))
+		}
 		if e.Hash != "" {
 			fields = append(fields, "hash: "+yamlText(e.Hash))
 		}

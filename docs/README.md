@@ -9,7 +9,7 @@ and module) into `build/map/`, an Obsidian vault.
 | Path | Contents |
 |---|---|
 | `mechanics/` | One page per game mechanic (movement, formulas, AI...) with the `scope` of code it covers |
-| `guides/` | Walkthroughs of a common change ("where to change X") |
+| `guides/` | Walkthroughs of a common change ("where to change X"), and how to build, run and test the native port |
 | `templates/` | The skeleton of each kind of page |
 | `upstream-renames.tsv` | Each name the decompilation this project started from ([adamrt/fft_decomp](https://github.com/adamrt/fft_decomp), at its last merge, `f59f939d`) gave where ours differs, by module and address. Those names are frozen; `make map` keeps the last column on our current names |
 

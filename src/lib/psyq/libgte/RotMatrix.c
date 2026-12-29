@@ -5,6 +5,41 @@
  * LIBGTE's table of packed sine and cosine pairs. About 40 functions (the camera, effects, the map and units)
  * build their rotations this way. */
 MATRIX* RotMatrix(SVECTOR* rotation, MATRIX* output) {
+/* The port computes as the PS1's code does: each angle's sine and cosine from the table's entry for its magnitude, the
+ * sine negated for a negative angle, then each element from the low words of the products, shifted by 12 with their
+ * signs. */
+#ifdef PORT
+    s32 angle[3], sine[3], cosine[3];
+    s32 product;
+    int i;
+
+    angle[0] = rotation->vx;
+    angle[1] = rotation->vy;
+    angle[2] = rotation->vz;
+    for (i = 0; i < 3; i++) {
+        u32 pair;
+        if (angle[i] < 0) {
+            pair = g_psyq_gte_sin_cos_table[-angle[i] & 0xfff];
+            sine[i] = -(s16)pair;
+        } else {
+            pair = g_psyq_gte_sin_cos_table[angle[i] & 0xfff];
+            sine[i] = (s16)pair;
+        }
+        cosine[i] = (s32)pair >> 16;
+    }
+    output->m[0][2] = sine[1];
+    output->m[1][2] = -(cosine[1] * sine[0]) >> 12;
+    output->m[2][2] = (cosine[1] * cosine[0]) >> 12;
+    output->m[0][0] = (cosine[2] * cosine[1]) >> 12;
+    output->m[0][1] = -(sine[2] * cosine[1]) >> 12;
+    product = (cosine[2] * -sine[1]) >> 12;
+    output->m[1][0] = ((sine[2] * cosine[0]) >> 12) - ((product * sine[0]) >> 12);
+    output->m[2][0] = ((sine[2] * sine[0]) >> 12) + ((product * cosine[0]) >> 12);
+    product = (sine[2] * -sine[1]) >> 12;
+    output->m[1][1] = ((cosine[2] * cosine[0]) >> 12) + ((product * sine[0]) >> 12);
+    output->m[2][1] = ((cosine[2] * sine[0]) >> 12) - ((product * cosine[0]) >> 12);
+    return output;
+#else
     MATRIX* result;
     register s32 cosine_x __asm__("$8");
     register s32 cosine_y __asm__("$9");
@@ -200,4 +235,5 @@ z_ready:
     output->m[2][1] = value;
     __asm__ volatile("" : : : "memory"); /* Keep the final empty return delay slot. */
     return result;
+#endif
 }

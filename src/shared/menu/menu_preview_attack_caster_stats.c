@@ -4,6 +4,9 @@
 #include "fft/main.h"
 #include "fft/menu.h"
 #include "fft/thread.h"
+#ifdef PORT
+#    include "fft/port.h"
+#endif
 
 /*
  * Attack-preview caster panel: stamp the selected unit's battle id into its pending action, run the
@@ -33,6 +36,10 @@ void menu_preview_attack_caster_stats(void) {
     if (action->ability_id < ABILITY_ID_ITEM_FIRST) {
         main_ability_calculate_pointers_and_type(action->ability_id & ABILITY_ID_MASK, &ability_data, &secondary);
     }
+#ifdef PORT
+    /* For an item id the unset pointer is null: the RAM's start stands for it (QUIRKS.md). */
+    secondary.range = port_ram_if_null(secondary.range);
+#endif
 #ifdef FIX_BUGS
     /* The edition tests the item id before it reads the range flags (QUIRKS.md). */
     if ((action->ability_id < ABILITY_ID_ITEM_FIRST && (secondary.range->flags_3 & ABILITY_SECONDARY_FLAG_3_PERSEVERE))

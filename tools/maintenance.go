@@ -9,7 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"sort"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 func validSHA256(value string) bool {
@@ -17,11 +21,16 @@ func validSHA256(value string) bool {
 	return err == nil && len(decoded) == 32
 }
 
+// validateSourceInventory checks that the .c and .s files under relative,
+// apart from the port's platform code, are the ones expected lists.
 func validateSourceInventory(root, relative string, expected map[string]bool, owner string) error {
 	base := filepath.Join(root, filepath.FromSlash(relative))
 	seen := make(map[string]bool)
 	err := filepath.WalkDir(base, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
+			return err
+		}
+		if err := skipPortPlatform(root, path, entry); err != nil {
 			return err
 		}
 		if entry.IsDir() || (filepath.Ext(path) != ".c" && filepath.Ext(path) != ".s") {
@@ -95,6 +104,15 @@ func (p project) checkConfig() error {
 	if shards > 0 {
 		fmt.Printf("  workflow: the %d check shards cover every module once\n", shards)
 	}
+	if config.buildsPort() {
+		targets, err := p.checkWorkflowPortTargets()
+		if err != nil {
+			return err
+		}
+		if targets > 0 {
+			fmt.Printf("  workflow: the port's jobs list its %d targets, and the job on Windows each Windows one\n", targets)
+		}
+	}
 	return nil
 }
 
@@ -143,4 +161,49 @@ func (p project) checkWorkflowShards(config *projectConfig) (int, error) {
 		return 0, fmt.Errorf("%s: %d modules are in no check shard: %s", workflowFile, len(missing), strings.Join(missing, " "))
 	}
 	return len(matches), nil
+}
+
+// checkWorkflowPortTargets fails unless the matrix of the workflow's port job
+// lists every target of the port once and that of its port-windows job every
+// Windows one, so a new target is not left out of CI. It returns the target
+// count, or 0 when the checkout has no workflow file.
+func (p project) checkWorkflowPortTargets() (int, error) {
+	data, err := os.ReadFile(filepath.Join(p.root, filepath.FromSlash(workflowFile)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var workflow struct {
+		Jobs map[string]struct {
+			Strategy struct {
+				Matrix struct {
+					Target []string `yaml:"target"`
+				} `yaml:"matrix"`
+			} `yaml:"strategy"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(data, &workflow); err != nil {
+		return 0, fmt.Errorf("%s: %w", workflowFile, err)
+	}
+	var windows []string
+	for _, target := range portTargets {
+		if strings.HasPrefix(target, "win") {
+			windows = append(windows, target)
+		}
+	}
+	for _, job := range []struct {
+		name string
+		want []string
+	}{{"port", portTargets}, {"port-windows", windows}} {
+		got := slices.Clone(workflow.Jobs[job.name].Strategy.Matrix.Target)
+		sort.Strings(got)
+		want := slices.Clone(job.want)
+		sort.Strings(want)
+		if !slices.Equal(got, want) {
+			return 0, fmt.Errorf("%s: the job %s takes the targets %v, not the port's %v once each", workflowFile, job.name, got, want)
+		}
+	}
+	return len(portTargets), nil
 }

@@ -64,3 +64,42 @@ func TestCheckWorkflowShardsSkipsACheckoutWithoutWorkflow(t *testing.T) {
 		t.Fatalf("count = %d, err = %v", count, err)
 	}
 }
+
+func TestCheckWorkflowPortTargetsRequiresEveryTargetOnce(t *testing.T) {
+	const all, windows = "linux32, linux64, win32, win64", "win32, win64"
+	tests := []struct {
+		name, build, run, want string
+	}{
+		{name: "complete", build: all, run: windows},
+		{name: "not built", build: "linux32, win32, win64", run: windows, want: "the job port takes"},
+		{name: "built twice", build: all + ", win64", run: windows, want: "the job port takes"},
+		{name: "not run on Windows", build: all, run: "win32", want: "the job port-windows takes"},
+		{name: "no targets", want: "the job port takes"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			p := project{root: t.TempDir()}
+			path := filepath.Join(p.root, filepath.FromSlash(workflowFile))
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			text := "jobs:\n"
+			for _, job := range [][2]string{{"port", test.build}, {"port-windows", test.run}} {
+				text += "  " + job[0] + ":\n    strategy:\n      matrix:\n        target: [" + job[1] + "]\n"
+			}
+			if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			count, err := p.checkWorkflowPortTargets()
+			if test.want == "" {
+				if err != nil || count != len(portTargets) {
+					t.Fatalf("count = %d, err = %v", count, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("err = %v, want %q", err, test.want)
+			}
+		})
+	}
+}

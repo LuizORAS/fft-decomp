@@ -18,7 +18,7 @@
  * The parameters are copied into locals in this order: it is what places the s0 copy before the s2
  * copy in the prologue.
  *
- * Port debt (QUIRKS.md): parameter_address arrives as a thread parameter (s32). */
+ * `instruction` arrives as a thread parameter, an s32 that holds its address (QUIRKS.md). */
 void battle_script_run_sprite_move(const event_sprite_move_parameters_t* instruction, s32 use_speed) {
     s32 pos[4][4];
     SVECTOR vec;

@@ -2,6 +2,9 @@
 #include "fft/battle_gfx.h"
 #include "fft/battle_map.h"
 #include "fft/battle_unit.h"
+#ifdef PORT
+#    include "fft/port.h"
+#endif
 
 /* Apply a unit's pending status add/remove masks and refresh its display state. */
 void battle_unit_update_display(battle_unit_t* unit) {
@@ -9,6 +12,10 @@ void battle_unit_update_display(battle_unit_t* unit) {
 
     if (unit != 0) {
         tile = battle_map_get_tile_data_pointer(unit->map_x, unit->map_y, unit->map_z);
+#ifdef PORT
+        /* An off-map point has no tile: the RAM's start stands for it, as on the PS1 (QUIRKS.md). */
+        tile = port_ram_if_null(tile);
+#endif
         unit->status_flags_1_4 &= ~unit->statuses_to_remove_1_4;
         unit->status_flags_5_6 &= ~unit->statuses_to_remove_5_6;
         unit->status_flags_1_4 |= unit->statuses_to_add_1_4;

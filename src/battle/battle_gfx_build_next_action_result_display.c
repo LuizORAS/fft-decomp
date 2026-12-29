@@ -318,6 +318,10 @@ s32 battle_gfx_build_next_action_result_display(battle_unit_t* unit) {
             display_2, 0, -21, -32, image->u, image->v, image->width, image->height, 0);
         break;
     case BATTLE_NUMERIC_DISPLAY_CT_ZERO:
+#ifdef PORT
+        /* The port sets what $s8 holds on the PS1, the low half of the startup's 0x801ffff8 (QUIRKS.md). */
+        y_shift = -8;
+#endif
 #ifdef FIX_BUGS
         /* The edition shows CT 0 at the height of Quick and Missed (QUIRKS.md). */
         battle_gfx_store_sprite_display_data(display_1, 0, -16, -32, 0xc2, 0xc2, 0x0e, 8, 0);

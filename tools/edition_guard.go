@@ -61,9 +61,9 @@ func (p project) editionHashOf(f *functionSpec) (string, error) {
 }
 
 // validateChange checks a function row's change and dc_hash: each option is
-// one an edition builds, listed once; a routine in assembly is the original
-// code and never changes; dc_hash is there exactly when the Developer's Cut
-// builds an option of the change.
+// one an edition builds, listed once, and never the port's, which changes no
+// disc; a routine in assembly is the original code and never changes; dc_hash
+// is there exactly when the Developer's Cut builds an option of the change.
 func validateChange(editions *editionsFile, f *functionSpec, where string, fail func(string, ...any)) {
 	if len(f.Change) == 0 && f.DCHash == "" {
 		return
@@ -91,6 +91,8 @@ func validateChange(editions *editionsFile, f *functionSpec, where string, fail 
 		switch {
 		case !declared[option]:
 			fail("%s: change names %s, which is no option of %s", where, option, editionsPath)
+		case option == portOption:
+			fail("%s: change names %s, which changes no PS1 disc; %s marks what the port fixes", where, option, mapQuirksFile)
 		case !built[option]:
 			fail("%s: change names %s, which no edition of %s builds", where, option, editionsPath)
 		case slices.Contains(f.Change[:index], option):

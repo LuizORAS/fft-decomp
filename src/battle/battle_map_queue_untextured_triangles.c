@@ -1,0 +1,54 @@
+#include "fft/battle.h"
+#include "psx/gte_port.h"
+
+/* The C twin of battle_map_queue_untextured_triangles.s, which the port compiles: battle_map_queue_textured_triangles
+ * for the untextured triangles. */
+void battle_map_queue_untextured_triangles(u32* otag, POLY_F3* prims, s32 yaw, s32* unused_count) {
+    battle_map_mesh_triangle_positions_t* positions = g_battle_map_part_untextured_triangle_positions;
+    s32 count = g_battle_map_part_untextured_triangle_count;
+    s32 eighth = ((yaw - 1) & 0xe00) >> 9;
+    s32 diagonal = ((yaw + 0x200) & 0x3ff) == 0 ? (yaw & 0xc00) >> 10 : 4;
+    s32 i;
+    s32 j;
+
+    D_8012d878++;
+    for (i = 0; i < count; i++, positions++, prims++) {
+        SVECTOR* vertices = (SVECTOR*)positions; /* a vertex and the halfword after it */
+        s32 flags = positions->polygon_flags & 0x3ffc;
+        VECTOR screen[3];
+        s32 facing;
+        s32 depth;
+
+        for (j = 0; j < 3; j++) {
+            gte_ldv0(&vertices[j]);
+            gte_rtv0tr();
+            gte_stlvnl(&screen[j]);
+        }
+        /* Retail: a negative x fills the y above it with ones (QUIRKS.md). */
+        gte_ldsxy3(
+            screen[0].vx | screen[0].vy << 16, screen[1].vx | screen[1].vy << 16, screen[2].vx | screen[2].vy << 16);
+        gte_ldsz3(screen[0].vz, screen[1].vz, screen[2].vz);
+        setRGB0(prims, g_battle_map_untextured_polygon_color.r, g_battle_map_untextured_polygon_color.g,
+            g_battle_map_untextured_polygon_color.b);
+        setXY2(prims, screen[0].vx, screen[0].vy, screen[1].vx, screen[1].vy);
+        if ((flags >> eighth & 4) || (flags >> diagonal & 0x400)) {
+            continue;
+        }
+        prims->x2 = screen[2].vx;
+        prims->y2 = screen[2].vy;
+        gte_nclip();
+        gte_stopz(&facing);
+        if (facing < 0 || (screen[0].vx < 0 && screen[1].vx < 0 && screen[2].vx < 0)
+            || (screen[0].vy < 0 && screen[1].vy < 0 && screen[2].vy < 0)
+            || (screen[0].vx >= 640 && screen[1].vx >= 640 && screen[2].vx >= 640)
+            || (screen[0].vy >= 480 && screen[1].vy >= 480 && screen[2].vy >= 480)) {
+            continue;
+        }
+        gte_avsz3();
+        gte_stotz(&depth);
+        if (depth >= 384) {
+            continue;
+        }
+        addPrim(&otag[(depth & g_battle_map_untextured_otz_mask) | g_battle_map_untextured_fixed_ot_index], prims);
+    }
+}

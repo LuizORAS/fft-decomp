@@ -156,7 +156,10 @@ void world_menu_run_scrolling_ability_list_thread(void) {
     for (;;) {
         page = &base[i & 1];
         frame = &page->frame;
+#ifndef PORT
+        /* It sets a bit of the stack's padding past the pointer, which the port leaves out (QUIRKS.md). */
         SetSemiTrans(&frame, 1);
+#endif
         if (delta == 0 && world_menu_is_input_allowed() != 0 && i != 0) {
             if (layout->columns.mode[0] == MENU_TEXT_COLUMN_TEXT && layout->columns.mode[1] == MENU_TEXT_COLUMN_TEXT) {
                 if (g_script_event_input & (PSX_PAD_RIGHT | PSX_PAD_LEFT)) {

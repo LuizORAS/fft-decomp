@@ -1,12 +1,14 @@
 #!/bin/sh
-# The host side of `make smoke` and `make scenario`: boot each run that the
-# runs file ($1, which `tools smoke prepare` or `tools scenario prepare`
-# writes) lists in PCSX-Redux ($PCSX_REDUX) with tools/emulator.lua and the
-# run's script, and close an emulator whose log.txt stops for
-# $EMULATOR_WATCHDOG seconds. A line gives the script (smoke, scenario), the
-# run's directory, the cue sheet, the memory card slot 1 takes from an
-# earlier run (- for none; the run is skipped when that card holds no save of
-# the game) and the argument of the script's entry, SCRIPT_run(DIR, ARGUMENT).
+# The host side of `make smoke`, `make scenario` and `make trace`: boot each
+# run that the runs file ($1, which `tools smoke prepare`, `tools scenario
+# prepare` or `tools trace prepare` writes) lists in PCSX-Redux ($PCSX_REDUX)
+# with tools/emulator.lua and the run's scripts, and close an emulator whose
+# log.txt stops for $EMULATOR_WATCHDOG seconds. A line gives the script
+# (smoke, scenario, or several joined by +, each loaded in turn, the last
+# one's entry starting the run: smoke+trace), the run's directory, the cue
+# sheet, the memory card slot 1 takes from an earlier run (- for none; the run
+# is skipped when that card holds no save of the game) and the argument of the
+# script's entry, SCRIPT_run(DIR, ARGUMENT).
 # Under WSL the emulator is a Windows program: it gets Windows paths, and the
 # watchdog closes the pcsx-redux.main process that its launcher started.
 set -u
@@ -51,7 +53,11 @@ while read -r script dir cue card argument; do
 	fi
 	win=$(host_path "$dir")
 	iso=$(host_path "$cue")
-	lua=$(host_path "tools/$script.lua")
+	set --
+	for part in $(printf '%s\n' "$script" | tr + ' '); do
+		set -- "$@" -dofile "$(host_path "tools/$part.lua")"
+	done
+	entry=${script##*+}
 	before=" $(emulators | tr '\n' ' ') "
 	echo "$script: $dir started at $(date +%T)"
 	# From the run's directory: the emulator writes its crash reporter's files
@@ -59,7 +65,7 @@ while read -r script dir cue card argument; do
 	(cd "$dir" && exec "$PCSX_REDUX" -portable "$win" -iso "$iso" \
 		-memcard1 "$win${separator}memcard1.mcd" -memcard2 "$win${separator}memcard2.mcd" \
 		-interpreter -debugger -run -logfile "$win${separator}emulator.log" \
-		-dofile "$shared" -dofile "$lua" -exec "${script}_run([[$win]], '$argument')" </dev/null) &
+		-dofile "$shared" "$@" -exec "${entry}_run([[$win]], '$argument')" </dev/null) &
 	pid=$!
 	# The script's heartbeat adds a line to log.txt every 1800 frames.
 	size=none

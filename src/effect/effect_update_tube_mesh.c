@@ -5,7 +5,7 @@
 #include "fft/effect.h"
 #include "fft/main.h"
 #include "fft/map.h"
-#include "psx/gte_inline.h"
+#include "psx/gte.h"
 #include "psx/libgpu.h"
 #include "psx/libgte.h"
 
@@ -446,6 +446,13 @@ s32 effect_update_tube_mesh(s32 record_index, s32 callback_slot, s32 emitter_ind
 
     case EFFECT_CALLBACK_PHASE_DESTROY:
         work = record->work_slots[callback_slot];
+#ifdef PORT
+        /* A callback that never built its work block has nothing to destroy (QUIRKS.md). */
+        if (work == 0) {
+            record->callback_phase[callback_slot] = EFFECT_CALLBACK_PHASE_IDLE;
+            break;
+        }
+#endif
         if (work->destroy_delay == 0) {
             work->destroy_delay = 1;
             break;

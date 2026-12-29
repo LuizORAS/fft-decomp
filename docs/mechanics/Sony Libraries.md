@@ -84,7 +84,7 @@ rest of the driver; the [[Sound Driver]] page covers them. `target/main.yaml`,
 | The sound driver's tick | [[suzuki_sound_init]]'s [[SetRCnt]] call |
 | The debug text | [[FntOpen]], [[FntPrint]], [[FntFlush]]; [[SetDumpFnt]] routes LIBGPU's diagnostics there |
 | PAL or NTSC display | The video mode stays 0 (NTSC): nothing calls [[SetVideoMode]] |
-| A port | These libraries are the hardware boundary: a port replaces them, the BIOS veneers (`PSYQ_BIOS_TAIL_CALL` in `abi_inline.h`) and the GTE helpers (`gte_inline.h`) with its own equivalents |
+| A port | These libraries are the hardware boundary: a port replaces them, the BIOS veneers (`PSYQ_BIOS_TAIL_CALL` in `abi_inline.h`) and the GTE helpers (`gte_inline.h`, for which `gte.h` takes the port's `gte_port.h` in the game's code) with its own equivalents |
 
 Like the game, every routine here matches its original bytes in the original
 build; a change to one goes behind an option, as in the game's code

@@ -13,7 +13,12 @@
  * accessory table for 0x90..0xef, so throwables, headgear and body armor read
  * unrelated entries (QUIRKS.md). */
 void world_item_sort_id_list(s32 mode, s16* list) {
+#ifdef PORT
+    /* The port counts every 16-bit id inside the array: an unpaid shop item's lies past the PS1's (QUIRKS.md). */
+    s8 counts[0x10000];
+#else
     s8 counts[0x100];
+#endif
     s32 count;
     s32 i;
     s32 j;

@@ -4,6 +4,9 @@
 #include "fft/thread.h"
 #include "psx/libgpu.h"
 #include "psx/types.h"
+#ifdef PORT
+#    include "fft/port.h"
+#endif
 
 /* Build and submit the two translucent letterbox panels of the event dialogue
  * overlay.
@@ -29,6 +32,10 @@ void menu_draw_thread_status_indicators(void) {
     if (menu_thread_is_running(THREAD_SCREEN_SLOT_UNIT_STATUS) != 0) {
         if (g_threads[THREAD_SCREEN_SLOT_UNIT_STATUS].task_id == THREAD_TASK_UNIT_STATUS_BANNER) {
             display = (wldcore_menu_status_thread_t*)g_threads[THREAD_SCREEN_SLOT_UNIT_STATUS].function_parameter_1;
+#ifdef PORT
+            /* A banner being stopped has no display record: the RAM's start, as on the PS1 (QUIRKS.md). */
+            display = port_ram_if_null(display);
+#endif
             active = (display->x == 0) * 8;
         }
     }
@@ -36,6 +43,10 @@ void menu_draw_thread_status_indicators(void) {
         if (g_threads[THREAD_SCREEN_SLOT_COMPARISON_STATUS].task_id == THREAD_TASK_UNIT_STATUS_BANNER) {
             descriptor
                 = (wldcore_menu_status_thread_t*)g_threads[THREAD_SCREEN_SLOT_COMPARISON_STATUS].function_parameter_1;
+#ifdef PORT
+            /* A banner being stopped has no display record: the RAM's start, as on the PS1 (QUIRKS.md). */
+            descriptor = port_ram_if_null(descriptor);
+#endif
             if (descriptor->x == 0) {
                 active = 7;
                 display = descriptor;

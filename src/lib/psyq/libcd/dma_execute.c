@@ -16,6 +16,13 @@ enum {
  * disable its interrupt, enable the channel, set the address and block size, wait for the drive's data and
  * start it with `control`. StCdInterrupt calls it. */
 void dma_execute(s32 channel, u32* destination, u32 blocks, u32 words, u32 control, u8 enable_irq, s32 unused) {
+#ifdef PORT
+    /* The port's drive copies the words at once (PSY-Z's CdGetSector); an enabled interrupt runs the channel's
+     * DMACallback, once the running interrupt returns. */
+    CdGetSector(destination, words);
+    if (enable_irq == CD_DMA_IRQ_ENABLE_REQUEST)
+        Psyz_DmaComplete(channel);
+#else
     s32 polls = 0;
     /* Volatile retains the native stack stores of both register readbacks. */
     volatile u32 observed_register;
@@ -59,4 +66,5 @@ void dma_execute(s32 channel, u32* destination, u32 blocks, u32 words, u32 contr
     while (!(*g_psyq_cd_stream_index_register & CD_STATUS_DATA_READY)) { }
     *dma = control;
     observed_register = *dma;
+#endif
 }

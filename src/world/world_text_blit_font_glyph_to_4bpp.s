@@ -2,10 +2,10 @@
  * from glyph into the 4bpp image at origin's x and y with its stride: each
  * nonzero pixel becomes its value plus palette, and only rows from
  * g_world_text_glyph_first_row up to g_world_text_glyph_row_limit are
- * drawn. BATTLE's battle_text_render_glyph_to_4bpp_image is the same
- * routine. Assembly because it
- * adds with the trapping addi and branches with bgez $zero, which the
- * pinned compilers do not emit, and keeps its registers in the
+ * drawn. A row before the first takes none of the glyph's pixels, which
+ * BATTLE's battle_text_render_glyph_to_4bpp_image passes over. Assembly
+ * because it adds with the trapping addi and branches with bgez $zero,
+ * which the pinned compilers do not emit, and keeps its registers in the
  * scratchpad instead of a stack frame.
  *
  * WORLD/WORLD.BIN 0x800ff284..0x800ff3d3 (file 0x1f284..0x1f3d3).

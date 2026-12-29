@@ -8,7 +8,8 @@
  * Glyph positions are relative to the center of the 512x240 screen, and skew
  * shifts the top edge of each glyph. The AddPrim calls pass the contents of
  * otag[15] and otag[8], not their addresses: after ClearOTagR those are the
- * addresses of entries 14 and 7, which is where the primitives are linked. */
+ * addresses of entries 14 and 7, which is where the primitives are linked. They
+ * have 24 bits, so the PS1 reaches the entries through the RAM's mirror at 0. */
 void open_script_draw_text_records(u32* otag, s32 graphics_buffer_index) {
     s32 i;
     s32 j;
@@ -18,10 +19,21 @@ void open_script_draw_text_records(u32* otag, s32 graphics_buffer_index) {
 
     if (g_open_script_state.dispatch.flags & OPEN_SCRIPT_DISPATCH_RUNNING) {
         if (g_open_script_state.opntex.fade_intensity != 0) {
+            /* The port reaches the entry in the RAM, not through the mirror at 0 (QUIRKS.md). */
+#ifdef PORT
+            AddPrim(nextPrim(&otag[15]), &g_open_gfx_fade_primitives[graphics_buffer_index]);
+#else
             AddPrim((void*)otag[15], &g_open_gfx_fade_primitives[graphics_buffer_index]);
+#endif
         }
+        /* The port reaches the entry in the RAM, not through the mirror at 0 (QUIRKS.md). */
+#ifdef PORT
+        AddPrim(nextPrim(&otag[8]), &g_open_gfx_credit_band_primitives[0]);
+        AddPrim(nextPrim(&otag[8]), &g_open_gfx_credit_band_primitives[1]);
+#else
         AddPrim((void*)otag[8], &g_open_gfx_credit_band_primitives[0]);
         AddPrim((void*)otag[8], &g_open_gfx_credit_band_primitives[1]);
+#endif
         for (i = 0; i < 16; i++) {
             if (g_open_script_state.records[i].flags & OPEN_SCRIPT_RECORD_ACTIVE) {
                 prim_index = i * 42;
@@ -41,7 +53,12 @@ void open_script_draw_text_records(u32* otag, s32 graphics_buffer_index) {
                         = g_open_script_state.records[i].glyphs[j].w + x;
                     g_open_script_glyph_primitives[graphics_buffer_index][prim_index].y3
                         = g_open_script_state.records[i].glyphs[j].h + y;
+                    /* The port reaches the entry in the RAM, not through the mirror at 0 (QUIRKS.md). */
+#ifdef PORT
+                    AddPrim(nextPrim(&otag[8]), &g_open_script_glyph_primitives[graphics_buffer_index][prim_index]);
+#else
                     AddPrim((void*)otag[8], &g_open_script_glyph_primitives[graphics_buffer_index][prim_index]);
+#endif
                 }
             }
         }

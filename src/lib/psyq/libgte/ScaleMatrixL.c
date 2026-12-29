@@ -4,6 +4,27 @@
 /* Scale `matrix`'s rotation by the 4.12 vector `scale`, row by row (row i times component i). The map light
  * threads and battle_effect_draw_projectile_model use it. */
 MATRIX* ScaleMatrixL(MATRIX* matrix, VECTOR* scale) {
+/* The port multiplies in C as the PS1's code does: two elements to a word, each element times its row's scale,
+ * keeping bits 12 to 27 of the low word of the product; the last element is shifted with its sign and stored whole,
+ * over the padding after it. */
+#ifdef PORT
+    static const u8 low_rows[4] = { 0, 0, 1, 2 };
+    static const u8 high_rows[4] = { 0, 1, 1, 2 };
+    u32* word = (u32*)matrix->m;
+    u32 scales[3];
+    int i;
+
+    scales[0] = scale->vx;
+    scales[1] = scale->vy;
+    scales[2] = scale->vz;
+    for (i = 0; i < 4; i++) {
+        u32 low = (u32)(s16)word[i] * scales[low_rows[i]];
+        u32 high = (u32)((s32)word[i] >> 16) * scales[high_rows[i]];
+        word[i] = (low >> 12 & 0xffff) | (high >> 12) << 16;
+    }
+    word[4] = (s32)((u32)(s16)word[4] * scales[2]) >> 12;
+    return matrix;
+#else
     /* Fixed scratch registers preserve the handwritten multiply/store sequence. */
     register u32 packed __asm__("$8");
     register s32 low __asm__("$9");
@@ -81,4 +102,5 @@ MATRIX* ScaleMatrixL(MATRIX* matrix, VECTOR* scale) {
     low >>= 12;
     *(u32*)&matrix->m[2][2] = low;
     return result;
+#endif
 }

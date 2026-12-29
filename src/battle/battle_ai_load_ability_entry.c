@@ -1,6 +1,9 @@
 #include "fft/battle_ai.h"
 #include "fft/battle_unit.h"
 #include "fft/memory.h"
+#ifdef PORT
+#    include "fft/port.h"
+#endif
 
 /* Load an AI ability-list entry into the considered ability (g_battle_ai_data_base.considered_ability):
  * skillset, id and owner (entry bits 10-15), CT, range, area, element, MP cost, statuses and AI flags.
@@ -84,10 +87,20 @@ void battle_ai_load_ability_entry(const battle_ai_ability_entry_t* entry) {
         ability_id = ai->considered_ability.ability_id;
         break;
     case ACTION_MENU_TYPE_JUMP:
+#ifdef PORT
+        /* At battle start no unit acts yet: the RAM's start stands for it, as on the PS1 (QUIRKS.md). */
+        if (unit_id == ai->acting_unit_id) {
+            const battle_stats_t* acting_unit = port_ram_if_null(ai->acting_unit);
+
+            ai->considered_ability.ct
+                = ((UNIT_TURN_CT_THRESHOLD - acting_unit->ct) / acting_unit->attributes[UNIT_ATTRIBUTE_SPEED]) / 2;
+        }
+#else
         if (unit_id == ai->acting_unit_id)
             ai->considered_ability.ct
                 = ((UNIT_TURN_CT_THRESHOLD - ai->acting_unit->ct) / ai->acting_unit->attributes[UNIT_ATTRIBUTE_SPEED])
                 / 2;
+#endif
         else {
             if (unit->ct > UNIT_TURN_CT_THRESHOLD) {
                 ai->considered_ability.ct = 0;

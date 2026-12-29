@@ -15,8 +15,6 @@ void battle_ai_build_monster_skill_tile_mask(void) {
     s32 y;
     s32 level;
     s32 height;
-    u16* row;
-    u32 level_base;
 
     for (level = 0; level < BATTLE_AI_GRID_ROW_COUNT; level++) {
         ai->targetable_tiles[0][level] = 0;
@@ -50,10 +48,7 @@ void battle_ai_build_monster_skill_tile_mask(void) {
                 ai->considered_unit_coords.fields.elevation = level;
                 height = battle_ai_get_unit_height_above_coords(&ai->considered_unit_coords, unit);
                 if (height >= -2 && height <= 2) {
-                    /* The original's row write (below). */
-                    level_base = level * sizeof(ai->targetable_tiles[0]) + (u32)ai;
-                    row = (u16*)(level_base + ((u32)&ai->targetable_tiles - (u32)ai));
-                    row[y] |= 0x8000 >> x;
+                    ai->targetable_tiles[level][y] |= 0x8000 >> x;
                 }
             }
         }
@@ -70,12 +65,7 @@ void battle_ai_build_monster_skill_tile_mask(void) {
                         >= -2
                     && (g_battle_map_tile_data[(level * MAP_TILES_PER_LAYER) + y * ai->map_max_x + x].height - height)
                         <= 2) {
-                    /* A typed level-row pointer folds the field offset into
-                     * the induction value. Preserve the target's AI-base
-                     * cursor with a member-derived displacement. */
-                    level_base = level * sizeof(ai->targetable_tiles[0]) + (u32)ai;
-                    row = (u16*)(level_base + ((u32)&ai->targetable_tiles - (u32)ai));
-                    row[y] |= 0x8000 >> x;
+                    ai->targetable_tiles[level][y] |= 0x8000 >> x;
                 }
             }
         }
