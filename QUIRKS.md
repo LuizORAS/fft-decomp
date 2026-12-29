@@ -5,6 +5,18 @@ and mark code that a cleanup must not "fix". Details live in the named file.
 An entry an edition changes keeps describing the retail code and ends with
 "Fixed under `OPTION`" and what the edition does (see AGENTS.md).
 
+What an entry with no word on `PORT` describes got no change of its own in the
+native port. The port compiles the same C over the PS1's memory at its own
+addresses, so what that C reads or writes past a global is what the PS1 has
+there, an access through a null pointer reaches the RAM's start
+(`src/port/memory.c`), and a division gives the R3000's result
+(`src/port/divide.c`). Some things differ there: a local left unset starts at 0;
+the value of a function that returns none is what the host's register holds; the
+host's compiler lays out the stack frames, which lie outside the RAM
+(`src/port/threads.c`); and the Psy-Q functions PSY-Z replaces (all but
+`portPsyqSources` in `tools/port.go`) are not the ones described here. Where one
+of these is known to change what the game does, the entry says so.
+
 ## Retail bugs the source reproduces
 
 - `DrawOTagEnv`: the diagnostic string uses literal `&08x` for its second item, so it does not format the environment pointer.
@@ -606,7 +618,8 @@ An entry an edition changes keeps describing the retail code and ends with
   back, its next rider waits or an event ends (measured with direct calls, not in
   play). War of the Lions (PSP) does the same.
   The last two functions also write the partner record's facing with no null
-  test, which a port must not copy. The Developer's Cut leaves the first
+  test: a null partner's goes to the RAM's start, on the PS1 and, without the
+  change below, in the port. The Developer's Cut leaves the first
   unchanged: the tile never differs, and naming the rider there would rebuild the
   pair's link, which a mount with Charm, Berserk or another status that bars
   mounting would lose.
@@ -1268,9 +1281,9 @@ through headers.
 - `src/event/equip_menu_load_images_and_reset_lists.c` and `bunit_gfx_init_vram_and_start_fade.c`: store 16-color CLUTs into the 4-entry `buf1`; they run on into `buf2`, which the frame places directly after it (the source reads as two arrays, the stack holds one). Fixed under `PORT`: one array holds both.
 - `battle_target_draw_cursor_and_tile_glow`: passes `&corner0` to `battle_target_calculate_cursor_tile_polygon`, which writes four corners in a row, so it counts on the stack holding `corner1`, `corner2` and `corner3` after it. Fixed under `PORT`: the routine fills an array, copied to the four.
 - EFFECT scripts never run seven state handlers: E000's script calls only `effect_e000_noop` (opcode 07) and E314's names no file function, so native function ids 1 and 90 are bound by nothing; E134/E242 `update_ring_stack_mesh_state`, E454/E455 `map_set_3d_objects_to_state_2_state` and E456 `map_step_freeze_state` sit in callback slots (script opcode 06) that no keyframe selector fires. E457.BIN, which has no code, binds native function 88 (0x801c2578, E259's `effect_update_dome_mesh`; data in its own image) to slot 0, and none of its keyframes names a slot.
-- `src/battle/battle_map_draw_mesh_and_weather.c`: when map command 0x96 (E458) ends, `battle_map_run_weather_command(0x8b)` restores a non-snow rain or storm mid-draw; the mode-0x55 block then re-links `ft3` drops the 0x96 block already linked at OT+2, an ordering-table cycle that holds `DrawSync` until its 240-VBlank timeout.
-- `src/world/world_card_run_menu_screen.c`: its 0xCCD8-byte stack frame, containing packet pools and directory entries, reaches below 0x801ff000 into the top cells of MAIN's game heap (0x801df000-0x801ff000); it is safe only while those cells are free.
-- `src/world/world_name_run_entry_screen.c`: its 0x53E8-byte stack frame, containing its packet pools, reaches below 0x801ff000 into the top cells of MAIN's game heap as well (down to 0x801faa80 on a new game's name entry); it is safe only while those cells are free.
+- `src/battle/battle_map_draw_mesh_and_weather.c`: when map command 0x96 (E458) ends, `battle_map_run_weather_command(0x8b)` restores a non-snow rain or storm mid-draw; the mode-0x55 block then re-links `ft3` drops the 0x96 block already linked at OT+2, an ordering-table cycle that holds `DrawSync` until its 240-VBlank timeout. The one event that plays E458, Partings (0x5a), is on map 49, where it snows, so no retail event makes the cycle. PSY-Z's `DrawOTag` has no timeout: in the port such a list never ends.
+- `src/world/world_card_run_menu_screen.c`: its 0xCCD8-byte stack frame, containing packet pools and directory entries, reaches below 0x801ff000 into the top cells of MAIN's game heap (0x801df000-0x801ff000); it is safe only while those cells are free. Fixed under `PORT`: the stacks lie outside the RAM (`src/port/threads.c`), so the frame reaches no heap cell.
+- `src/world/world_name_run_entry_screen.c`: its 0x53E8-byte stack frame, containing its packet pools, reaches below 0x801ff000 into the top cells of MAIN's game heap as well (down to 0x801faa80 on a new game's name entry); it is safe only while those cells are free. Fixed under `PORT`: as for the card menu above.
 - `src/world/world_tutorial_command_end.c`: two paths fall off the end of the s32 handler and return a stale nonzero `$v0` (the fade's result, or the 1 just stored), so the formation loop keeps running until the player's game is back. Fixed under `PORT`: it returns 1 on both.
 - `src/world/world_menu_draw_thread_status_indicators.c` and its BUNIT twin `src/shared/menu/menu_draw_thread_status_indicators.c` (the ATTACK, DEBUGCHR, EQUIP and REQUIRE copies have no caller): while a unit-status banner thread (8 or 7) is being stopped its first parameter is 0, and the panel check reads that "display record" at RAM address 0. With OpenBIOS's zeros the record asks for the top panel, which starts to fade in for one frame as the Formation closes; with Sony's words its `x` is 3 and no panel opens (measured in the emulator with each set of words). Fixed under `PORT`: the RAM's start stands for the record, with Sony's words.
 - `src/open/open_script_draw_text_records.c`: passes OT entries by value (`otag[15]`, `otag[8]`) to `AddPrim`; after `ClearOTagR` each holds the physical address of the entry below it, so the credits fade, bands and glyphs link into layers 14 and 7 through the KUSEG mirror. Fixed under `PORT`: `nextPrim` gives those entries at their addresses in the RAM. On 64-bit Windows the system can hold the low ones, so an access there may not fault.
@@ -1287,9 +1300,9 @@ through headers.
   whole overlay area up to `g_main_high_overlay_window`, 69 past the file:
   the EVENT directory record and 67 blank sectors land at
   0x801bc800-0x801df000, so BATTLE's effect state from `D_801BF000` on starts
-  as the disc's zeros. Port debt: a loader that reads only the file leaves
-  those bytes as they were, and a disc that moves BATTLE.BIN puts other
-  sectors there.
+  as the disc's zeros. A loader that reads only the file leaves those bytes as
+  they were, and a disc that moves BATTLE.BIN puts other sectors there; the
+  port's reads the sectors the game asks for, past the file too.
 - `main_overlay_exec_wldcore_and_world_bin` and `main_overlay_load_world_bin`
   read 480 sectors from WORLD.BIN's, its whole RAM window up to
   `WLDCORE_SCRATCH_BUFFER`, 4 past the file: the SOUND directory record lands
