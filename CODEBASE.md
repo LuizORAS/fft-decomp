@@ -338,7 +338,8 @@ lists them and marks the entries an edition already fixes.
 a program for Linux and Windows, 32-bit and 64-bit, that reads the game's data
 from the player's own BIN. It draws in software into memory and opens no
 window or sound device yet. [`AGENTS.md`](AGENTS.md) ("The port") has its
-rules; this section says how it is put together.
+rules, and [Building the native port](docs/guides/Building%20the%20native%20port.md)
+says how to build, run and test it; this section says how it is put together.
 
 ### One program of every module
 

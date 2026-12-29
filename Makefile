@@ -10,7 +10,7 @@ EDITOR_CC ?= clang
 PCSX_REDUX ?= /Applications/PCSX-Redux.app/Contents/MacOS/PCSX-Redux
 # make scenario's memory card saves, outside the checkout: never committed.
 SAVES ?= $(HOME)/fft-saves
-# make trace's session: orbonne or new-game.
+# make trace's session: orbonne, new-game or world-map.
 SESSION ?= orbonne
 # make scenario's NAME counts only from the command line: WSL's environment
 # sets NAME to the computer's name.
@@ -266,7 +266,7 @@ smoke: ## Boot the original and the shifted test disc in PCSX-Redux and pass eac
 	@$(TOOLS) smoke report $(EDITION_ARG)
 
 .PHONY: trace
-trace: ## Record one of make smoke's sessions in PCSX-Redux for the native port's comparison with the emulator, after make build (the original disc) or make build EDITION=dc: SESSION=orbonne (a new game to the first battle's main loop, about a minute) or SESSION=new-game (to the save, about 18 minutes); the RAM's changes at each wait for the vertical blank and where each interrupt landed, checked, compressed and summed up in trace.txt (PCSX_REDUX=path; build/trace or build/dc/trace)
+trace: ## Record one of make smoke's sessions in PCSX-Redux for the native port's comparison with the emulator, after make build (the original disc) or make build EDITION=dc: SESSION=orbonne (a new game to the first battle's main loop, about a minute), SESSION=new-game (to the save, about 18 minutes) or SESSION=world-map (after new-game: Continue from its save to the world map's formation screen, about 17 minutes); the RAM's changes at each wait for the vertical blank and where each interrupt landed, checked, compressed and summed up in trace.txt (PCSX_REDUX=path; build/trace or build/dc/trace)
 	test -x "$(PCSX_REDUX)"
 	@$(TOOLS) trace prepare $(EDITION_ARG) --session="$(SESSION)"
 	PCSX_REDUX="$(PCSX_REDUX)" sh tools/emulator.sh build/$(if $(strip $(EDITION)),$(strip $(EDITION))/)trace/runs.txt

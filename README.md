@@ -22,7 +22,8 @@ it, the same source is meant to build:
 
 - **Developer's Cut:** the PlayStation game with its bugs fixed, released as
   a patch for your own disc;
-- **Enhanced Edition:** native ports of the same game for other platforms;
+- **Enhanced Edition:** native ports of the same game for other platforms,
+  Linux and Windows first;
 - **mods**, kept in this repository.
 
 ## Milestones
@@ -119,16 +120,38 @@ make patch EDITION=dc   # its xdelta3 patch from your BIN, in build/dc/release
 `make patch` writes `scus-94221-dc.xdelta`, a cue sheet for the patched image
 and a `README.txt` with both discs' size and SHA-256 and how to apply the
 patch (Delta Patcher, Rom Patcher JS or `xdelta3`). The changes it holds are
-the [`QUIRKS.md`](QUIRKS.md) entries marked "Fixed under"; `make map`'s
-Build 3 backlog page counts them. [`AGENTS.md`](AGENTS.md) ("Changes under
-an option") has the rules for adding one.
+the [`QUIRKS.md`](QUIRKS.md) entries marked "Fixed under `FIX_BUGS`" or
+"Fixed under `IMPROVEMENTS`". [`AGENTS.md`](AGENTS.md) ("Changes under an
+option") has the rules for adding one.
+
+## The Enhanced Edition
+
+The Enhanced Edition is the Developer's Cut as a native program for Linux and
+Windows. It reads the game's data from your own BIN when it runs; the
+repository and the program hold none of it.
+
+It is not ready to play. The game runs, from the title through battles to a
+save, but it opens no window and plays no sound: it draws in memory, and a run
+is scripted from the command line and writes its pictures to files. The first
+release to play, v3.2, is planned for build 3.2b, as `v3.2_x86` (32-bit) and
+`v3.2_x64` (64-bit), each for Linux and Windows.
+
+```sh
+make build EDITION=port                       # its four programs, in build/port
+make build EDITION=port PORT_TARGET=linux64   # one of them: linux32, linux64, win32 or win64
+```
+
+The build needs no BIN. A settings file turns each change of the Developer's
+Cut on or off, and `--original` runs the original game.
+[Building the native port](docs/guides/Building%20the%20native%20port.md) says
+how to build it, run it over your BIN and test it.
 
 ## Documentation
 
 - [`CODEBASE.md`](CODEBASE.md): how the game fits together and where to find
   things.
 - [`docs/`](docs/README.md): one page per game mechanic, and guides for
-  common changes.
+  common changes and for building the native port.
 - [`AGENTS.md`](AGENTS.md): the working rules (layout, names, types,
   matching) and every `make` command.
 - [`QUIRKS.md`](QUIRKS.md): retail bugs and code that looks wrong on purpose.
